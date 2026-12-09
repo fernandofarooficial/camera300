@@ -151,6 +151,12 @@
     .modal-box.hist-box { width: 96vw; max-width: 96vw; max-height: 94vh; }
     .hist-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.9rem; font-size: 0.8rem; color: #94a3b8; }
     .hist-toolbar .btn-delete:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-nova-sel {
+      background: #f59e0b22; border: 1px solid #f59e0b66; color: #f59e0b; border-radius: 6px;
+      padding: 0.45rem 0.9rem; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-nova-sel:hover { background: #f59e0b33; }
+    .btn-nova-sel:disabled { opacity: 0.4; cursor: not-allowed; }
     .hist-sel { display: flex; align-items: center; gap: 0.25rem; font-size: 0.62rem; color: #94a3b8; cursor: pointer; user-select: none; }
     .hist-sel input { cursor: pointer; accent-color: #ef4444; }
     .hist-grid .occurrence.hist-marcado img,
@@ -1215,6 +1221,8 @@
       <span id="hist-sel-info">Nenhum marcado</span>
       <button type="button" class="btn-delete" id="hist-btn-excluir-sel" disabled
               onclick="histExcluirSelecionados()">&#128465; Excluir marcados</button>
+      <button type="button" class="btn-nova-sel" id="hist-btn-nova-sel" disabled
+              onclick="histNovaPessoaSelecionados()">&#10133; Nova pessoa com marcados</button>
     </div>
     <div class="hist-grid" id="hist-grid"></div>
     <div class="hist-pag" id="hist-pag"></div>
@@ -1779,7 +1787,7 @@
   let _histPessoaId = null;
   let _histPagina = 1;
   let _histAlterado = false;   // recarrega a Lista ao fechar se algo mudou
-  const _histSel = new Set();  // ids marcados para exclusão (mantidos ao trocar de página)
+  const _histSel = new Set();  // ids marcados p/ excluir ou criar nova pessoa (mantidos ao trocar de página)
 
   function _esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c =>
@@ -1848,7 +1856,7 @@
                      data-reg-recgn-score="${_esc(r.recognition_score)}" data-track-id="${_esc(r.track_id)}">
           ${img}
           <label class="hist-sel"><input type="checkbox" ${marcado ? 'checked' : ''}
-                 onchange="histMarcar(this)"> excluir</label>
+                 onchange="histMarcar(this)"> marcar</label>
           <span class="oc-badge oc-badge-intr">INTRUSO</span>
           <span class="oc-badge oc-badge-indes">INDESEJADA</span>
           <span class="occurrence-date">${_esc(r.created_at || '—')}</span>
@@ -1892,6 +1900,45 @@
     const btn = document.getElementById('hist-btn-excluir-sel');
     btn.disabled = !n;
     btn.innerHTML = n ? `&#128465; Excluir ${n} marcado(s)` : '&#128465; Excluir marcados';
+    const btnNova = document.getElementById('hist-btn-nova-sel');
+    btnNova.disabled = !n;
+    btnNova.innerHTML = n ? `&#10133; Nova pessoa com ${n} marcado(s)` : '&#10133; Nova pessoa com marcados';
+  }
+
+  async function histNovaPessoaSelecionados() {
+    const ids = [..._histSel].map(Number);
+    if (!ids.length) return;
+    if (!confirm(
+      `Criar UMA nova pessoa com as ${ids.length} ocorrência(s) marcada(s)?\n\n` +
+      `As imagens serão desvinculadas da pessoa atual e vinculadas a uma nova entrada criada com os padrões do sistema (Anônimo + flag padrão).`
+    )) return;
+    document.getElementById('hist-btn-nova-sel').disabled = true;
+    document.getElementById('hist-btn-excluir-sel').disabled = true;
+    try {
+      const resp = await fetch('/camera300/tracks/api/registros/nova-pessoa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      const data = await resp.json();
+      if (data.success) {
+        _histAlterado = true;
+        _histSel.clear();
+        histAtualizarSelecao();
+        alert(`Nova pessoa criada: ${data.nome} (ID ${data.person_id}) com ${data.movidos} ocorrência(s).`);
+        if ((data.pessoas_excluidas || []).includes(Number(_histPessoaId))) {
+          fecharHistorico();
+        } else {
+          carregarHistorico(_histPagina);
+        }
+      } else {
+        alert('Erro: ' + (data.error || 'desconhecido'));
+        histAtualizarSelecao();
+      }
+    } catch (err) {
+      alert('Falha na requisição.');
+      histAtualizarSelecao();
+    }
   }
 
   function histMarcar(chk) {

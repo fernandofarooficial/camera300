@@ -1587,6 +1587,70 @@ def nova_pessoa_de_registro(reg_id):
         release_faciais_conn(conn)
 
 
+@tracks_bp.route("/tracks/api/registros/nova-pessoa", methods=["POST"])
+def nova_pessoa_de_registros():
+    """Cria UMA nova pessoa com várias coletas (Histórico da Lista). Body: {ids: [...]}.
+
+    Mesmos defaults de nova_pessoa_de_registro; a foto base (reference_track_id) é o track da
+    coleta marcada com foto e maior detection_score. Pessoas de origem que ficarem vazias são
+    removidas (salvo compras/vínculos/duplicatas, ver _excluir_pessoa_se_vazia)."""
+    from config import FLAG_NOVO_ANONIMO
+    data = request.get_json(silent=True) or {}
+    try:
+        ids = sorted({int(i) for i in data.get("ids", [])})
+    except (TypeError, ValueError):
+        return jsonify({"error": "ids inválidos"}), 400
+    if not ids:
+        return jsonify({"error": "Informe ao menos um ID"}), 400
+    conn = get_faciais_conn()
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cursor.execute(
+            """
+            SELECT detection_record_id, track_id, person_id, image_path
+            FROM detection_records WHERE detection_record_id = ANY(%s)
+            ORDER BY (image_path IS NOT NULL) DESC, detection_score DESC NULLS LAST, detection_record_id
+            """,
+            (ids,),
+        )
+        rows = cursor.fetchall()
+        if len(rows) != len(ids):
+            cursor.close()
+            return jsonify({"error": f"{len(ids) - len(rows)} coleta(s) não encontrada(s) — recarregue o histórico"}), 404
+
+        cursor.execute(
+            "INSERT INTO people (reference_track_id, person_type_id) VALUES (%s, %s) RETURNING person_id",
+            (rows[0]["track_id"], FLAG_NOVO_ANONIMO),
+        )
+        new_id = cursor.fetchone()["person_id"]
+        full_name = f"Anônimo{new_id:03}"
+        cursor.execute(
+            "UPDATE people SET full_name = %s, nickname = %s WHERE person_id = %s",
+            (full_name, f"A{new_id:03}", new_id),
+        )
+        _fechar_eventos_coleta(cursor, ids, "nova_pessoa", tipos=("intruso",), destino=new_id)
+        cursor.execute(
+            "UPDATE detection_records SET person_id = %s, is_intruder = FALSE WHERE detection_record_id = ANY(%s)",
+            (new_id, ids),
+        )
+
+        excluidas = []
+        for pid in sorted({r["person_id"] for r in rows if r["person_id"]}):
+            if _excluir_pessoa_se_vazia(cursor, pid):
+                excluidas.append(pid)
+
+        conn.commit()
+        cursor.close()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_faciais_conn(conn)
+    trace("SISTEMA", f"histórico: nova pessoa {new_id} criada com {len(ids)} coleta(s)")
+    return jsonify({"success": True, "person_id": new_id, "nome": full_name,
+                    "movidos": len(ids), "pessoas_excluidas": excluidas})
+
+
 @tracks_bp.route("/tracks/tabuleiro")
 @tracks_bp.route("/m/tracks/tabuleiro")
 def tracks_tabuleiro():

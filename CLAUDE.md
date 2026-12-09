@@ -532,12 +532,21 @@ histórico (`#hist-viewer`, com data/câmera/loja/scores; clique ou Esc fecha) �
 não é usado porque depende do card. Fotos de 160px (116px no mobile). Os botões INTR/INDES também aparecem (mesma função `alternarAnomalia`, mesma rota
 `/anomalia`; marcar no histórico também faz a Lista recarregar ao fechar). Só na Lista desktop.
 
-Modal ocupa quase a tela toda (`96vw`). **Exclusão em massa:** checkbox "excluir" em cada
+Modal ocupa quase a tela toda (`96vw`). **Exclusão em massa:** checkbox "marcar" (antes "excluir") em cada
 reconhecimento (foto ganha contorno vermelho), "Marcar página", "Limpar seleção" e
 "🗑 Excluir N marcado(s)" (com `confirm()`), que chama `POST /tracks/api/registros/excluir` (a mesma
 rota da exclusão em massa da Tela Anomalias, body `{ids, origem: 'historico'}` — `origem` só muda o
 texto do `trace`). A seleção é mantida ao trocar de página (Set `_histSel` no JS) e zera ao abrir o
 histórico de outra pessoa.
+
+**Nova pessoa com vários (desde 2026-12-09):** a mesma seleção (checkbox "marcar") alimenta o botão
+"➕ Nova pessoa com N marcado(s)", que chama `POST /tracks/api/registros/nova-pessoa`
+(`nova_pessoa_de_registros`, body `{ids}`) e cria **uma** pessoa com todas as coletas marcadas —
+mesmos defaults de `nova_pessoa_de_registro` (`FLAG_NOVO_ANONIMO`, `AnônimoXXX`/`AXXX`, limpa
+`is_intruder`, fecha eventos de Intruso como `nova_pessoa`), numa única transação. Foto base
+(`reference_track_id`) = track da coleta marcada com foto e maior `detection_score`. Pessoas de origem
+que ficarem vazias são removidas via `_excluir_pessoa_se_vazia`; se a pessoa do histórico for uma
+delas, o modal fecha. Retorna `{success, person_id, nome, movidos, pessoas_excluidas}`.
 
 ### Rota `POST /tracks/api/registro/<reg_id>/nova-pessoa`
 
@@ -893,6 +902,7 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `POST /tracks/api/registro/<reg_id>/mover` → move registro para outro id_unico
 - `POST /tracks/api/registro/<reg_id>/nova-pessoa` → cria nova pessoa a partir do registro
 - `POST /tracks/api/registro/<reg_id>/anomalia` → marca/desmarca Intruso/Indesejada (ver seção "Anomalias de facial")
+- `POST /tracks/api/registros/nova-pessoa` → cria uma nova pessoa com várias coletas (body `{ids}`; Histórico da Lista)
 - `POST /tracks/api/registros/excluir` → exclui várias coletas (body `{ids, origem?}`; Tela Anomalias, indesejadas ou intrusas em massa, e Histórico da Lista)
 - `POST /tracks/api/duplicatas/<principal>/tratar` → tratamento das duplicatas do grupo (ver "Tratamento das duplicatas")
 - `GET|POST|DELETE /tracks/api/pessoa/<id_unico>/duplicatas` → grupo de duplicatas / vincular / desvincular (ver seção "Duplicatas de pessoa")
