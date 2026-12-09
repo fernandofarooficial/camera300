@@ -550,7 +550,8 @@ delas, o modal fecha. Retorna `{success, person_id, nome, movidos, pessoas_exclu
 
 ### Rota `POST /tracks/api/registro/<reg_id>/nova-pessoa`
 
-Criada em `tracks.py` (`nova_pessoa_de_registro`). Lógica:
+Criada em `tracks.py` (`nova_pessoa_de_registro`). Versão para várias coletas de uma vez:
+`POST /tracks/api/registros/nova-pessoa` (ver "Nova pessoa com vários" no Histórico acima). Lógica:
 
 1. Busca o `detection_record` pelo `reg_id`, obtendo `track_id` e `person_id` original.
 2. Insere nova `people` com `reference_track_id = track_id` e `person_type_id = FLAG_NOVO_ANONIMO`.
