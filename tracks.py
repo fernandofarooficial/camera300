@@ -375,6 +375,33 @@ _SQL_SEM_ACENTO = (
 )
 
 
+def _filtro_ids_nomes(raw, col_id="p.person_id"):
+    """Filtro de pessoas por IDs e/ou trechos de nome/apelido (Lista e Tabuleiro).
+
+    `raw` = termos separados por vírgula/ponto e vírgula/quebra de linha: termo só com dígitos é
+    ID; qualquer outro é trecho de `p.full_name`/`p.nickname` (sem diferenciar maiúsculas nem
+    acentos). A pessoa casa se bater com QUALQUER termo. Retorna (condição SQL ou None, params);
+    a query precisa ter `people` com alias `p`."""
+    ids, partes, params = [], [], []
+    for part in (raw or "").replace('\n', ',').replace(';', ',').split(','):
+        part = part.strip()
+        if part.isdigit():
+            ids.append(int(part))
+        elif part:
+            partes.append(
+                f"({_SQL_SEM_ACENTO.format('p.full_name')} LIKE {_SQL_SEM_ACENTO.format('%s')}"
+                f" OR {_SQL_SEM_ACENTO.format('p.nickname')} LIKE {_SQL_SEM_ACENTO.format('%s')})"
+            )
+            padrao = "%" + part.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            params.extend([padrao, padrao])
+    if ids:
+        partes.insert(0, f"{col_id} = ANY(%s)")
+        params.insert(0, ids)
+    if not partes:
+        return None, []
+    return "(" + " OR ".join(partes) + ")", params
+
+
 @tracks_bp.route("/tracks/lista")
 @tracks_bp.route("/m/tracks/lista")
 def tracks_lista():
@@ -384,19 +411,6 @@ def tracks_lista():
         page = 1
 
     ids_raw = request.args.get('ids', '').strip()
-    # O mesmo campo aceita IDs e trechos de nome/apelido, separados por vírgula/ponto e vírgula:
-    # termo só com dígitos = ID; qualquer outro = busca em nome/apelido (sem diferenciar
-    # maiúsculas nem acentos). A pessoa aparece se casar com QUALQUER termo informado.
-    ids_filter = []
-    nomes_filter = []
-    if ids_raw:
-        for part in ids_raw.replace('\n', ',').replace(';', ',').split(','):
-            part = part.strip()
-            if part.isdigit():
-                ids_filter.append(int(part))
-            elif part:
-                nomes_filter.append(part)
-
     flag_filter  = request.args.get('flag',  '').strip().upper()
     store_filter = request.args.get('store', 0, type=int)
     data_raw = request.args.get('data', '').strip()
@@ -412,19 +426,10 @@ def tracks_lista():
     # Monta condições WHERE dinamicamente
     conditions = ["r.person_id IS NOT NULL"]
     count_params: list = []
-    termos_cond = []
-    if ids_filter:
-        termos_cond.append("r.person_id = ANY(%s)")
-        count_params.append(ids_filter)
-    for nome in nomes_filter:
-        termos_cond.append(
-            f"({_SQL_SEM_ACENTO.format('p.full_name')} LIKE {_SQL_SEM_ACENTO.format('%s')}"
-            f" OR {_SQL_SEM_ACENTO.format('p.nickname')} LIKE {_SQL_SEM_ACENTO.format('%s')})"
-        )
-        padrao = "%" + nome.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        count_params.extend([padrao, padrao])
+    termos_cond, termos_params = _filtro_ids_nomes(ids_raw, col_id="r.person_id")
     if termos_cond:
-        conditions.append("(" + " OR ".join(termos_cond) + ")")
+        conditions.append(termos_cond)
+        count_params.extend(termos_params)
     if flag_filter:
         conditions.append("p.person_type_id = %s")
         count_params.append(flag_filter)
@@ -1591,15 +1596,19 @@ def tracks_tabuleiro():
         page = 1
     offset = (page - 1) * per_page
 
+    q_raw = request.args.get('q', '').strip()
+    filtro_cond, filtro_params = _filtro_ids_nomes(q_raw)
+    where = filtro_cond or "TRUE"
+
     conn = get_faciais_conn()
     try:
         cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        cursor.execute("SELECT COUNT(*) AS total FROM people")
+        cursor.execute(f"SELECT COUNT(*) AS total FROM people p WHERE {where}", filtro_params)
         total = cursor.fetchone()["total"]
         total_pages = max(1, (total + per_page - 1) // per_page)
 
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT
                 p.person_id                 AS id_unico,
                 p.full_name                 AS nome,
@@ -1618,9 +1627,10 @@ def tracks_tabuleiro():
                  WHERE r.track_id = p.reference_track_id AND r.image_path IS NOT NULL
                  ORDER BY r.detection_score DESC LIMIT 1) AS image_path
             FROM people p
+            WHERE {where}
             ORDER BY p.person_id DESC
             LIMIT %s OFFSET %s
-        """, (per_page, offset))
+        """, filtro_params + [per_page, offset])
         pessoas = cursor.fetchall()
 
         cursor.close()
@@ -1633,7 +1643,7 @@ def tracks_tabuleiro():
         p["foto"] = HEIMDALL_IMAGE_BASE + p["image_path"] if p["image_path"] else None
 
     tmpl = "m_tabuleiro.html" if "/m/" in request.path else "tracks_tabuleiro.html"
-    return render_template(tmpl, pessoas=pessoas, page=page, total_pages=total_pages)
+    return render_template(tmpl, pessoas=pessoas, page=page, total_pages=total_pages, q=q_raw)
 
 
 @tracks_bp.route("/tracks/quadro")

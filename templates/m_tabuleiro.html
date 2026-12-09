@@ -103,6 +103,22 @@
     .bn a.act { color: #7c86ff; }
     .bn a:active { color: #7c86ff; }
     .bn .ico { font-size: 1.25rem; line-height: 1; }
+
+    /* Filtro por ID / nome / apelido */
+    .filter {
+      background: #1a1d27; border-bottom: 1px solid #2d3148;
+      padding: 0.6rem 0.75rem; display: flex; gap: 0.5rem; align-items: center;
+    }
+    .filter input {
+      flex: 1; background: #0f1117; border: 1px solid #2d3148; border-radius: 8px;
+      color: #e2e8f0; font-size: 0.9rem; padding: 0.45rem 0.75rem; outline: none; min-width: 0;
+    }
+    .filter input:focus { border-color: #7c86ff; }
+    .filter input::placeholder { color: #475569; }
+    .filter button {
+      background: #7c86ff22; border: 1px solid #7c86ff44; color: #7c86ff;
+      border-radius: 8px; padding: 0 0.75rem; font-size: 0.9rem; cursor: pointer; height: 38px;
+    }
   </style>
 </head>
 <body>
@@ -113,9 +129,16 @@
   <a class="mh-btn" href="/camera300/m/tracks/tabuleiro">&#8635; Atualizar</a>
 </div>
 
+<div class="filter">
+  <form method="get" action="" style="display:contents">
+    <input type="text" name="q" value="{{ q }}" placeholder="IDs ou nome…" />
+    <button type="submit">&#128269;</button>
+  </form>
+</div>
+
 <main>
   {% if not pessoas %}
-    <div class="empty">Nenhuma pessoa cadastrada.</div>
+    <div class="empty">{{ 'Nenhuma pessoa encontrada.' if q else 'Nenhuma pessoa cadastrada.' }}</div>
   {% else %}
     {% set flag_map = {'C': 'Cliente', 'A': 'Anônimo', 'F': 'Franqueado', 'E': 'Empregado', 'K': 'Criança', 'P': 'Prestador'} %}
     <div class="grid">
@@ -139,15 +162,16 @@
     </div>
 
     {% if total_pages > 1 %}
+      {% set q_param = ('&q=' ~ q|urlencode) if q else '' %}
       <div class="pag">
         {% if page > 1 %}
-          <a href="?page={{ page - 1 }}">&laquo;</a>
+          <a href="?page={{ page - 1 }}{{ q_param }}">&laquo;</a>
         {% else %}
           <span class="dis">&laquo;</span>
         {% endif %}
         <span class="cur">{{ page }} / {{ total_pages }}</span>
         {% if page < total_pages %}
-          <a href="?page={{ page + 1 }}">&raquo;</a>
+          <a href="?page={{ page + 1 }}{{ q_param }}">&raquo;</a>
         {% else %}
           <span class="dis">&raquo;</span>
         {% endif %}

@@ -307,6 +307,36 @@
       font-weight: 700;
     }
     .pagination span.disabled { color: #334155; cursor: default; }
+
+    /* ---- Filtro por ID / nome / apelido ---- */
+    .filter-bar {
+      background: #1a1d27; border: 1px solid #2d3148; border-radius: 10px;
+      padding: 0.85rem 1.1rem; margin-bottom: 1.25rem;
+      display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap;
+    }
+    .filter-bar label {
+      font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
+      color: #64748b; display: block; margin-bottom: 0.3rem;
+    }
+    .filter-bar input[type="text"] {
+      background: #0f1117; border: 1px solid #2d3148; border-radius: 6px; color: #e2e8f0;
+      font-size: 0.88rem; padding: 0.45rem 0.7rem; outline: none; transition: border-color 0.2s;
+      width: 280px; max-width: 100%;
+    }
+    .filter-bar input[type="text"]:focus { border-color: #7c86ff88; }
+    .filter-bar input[type="text"]::placeholder { color: #475569; }
+    .btn-filter {
+      background: #7c86ff33; border: 1px solid #7c86ff66; color: #7c86ff; border-radius: 6px;
+      padding: 0.45rem 1rem; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+      transition: background 0.2s; white-space: nowrap;
+    }
+    .btn-filter:hover { background: #7c86ff44; }
+    .btn-filter-clear {
+      background: transparent; border: 1px solid #2d3148; color: #94a3b8; border-radius: 6px;
+      padding: 0.45rem 0.9rem; font-size: 0.82rem; cursor: pointer; transition: background 0.2s;
+      white-space: nowrap; text-decoration: none;
+    }
+    .btn-filter-clear:hover { background: #ffffff11; }
   </style>
 </head>
 <body>
@@ -326,8 +356,17 @@
 
 <main>
 
+  <form class="filter-bar" method="get" action="">
+    <div>
+      <label for="q-input">Filtrar por ID, nome ou apelido</label>
+      <input type="text" id="q-input" name="q" value="{{ q }}" placeholder="ex: 1, 5, Maria, Zé" />
+    </div>
+    <button type="submit" class="btn-filter">&#128269; Filtrar</button>
+    {% if q %}<a href="?" class="btn-filter-clear">&#10005; Limpar</a>{% endif %}
+  </form>
+
   {% if not pessoas %}
-    <div class="empty-state">Nenhuma pessoa cadastrada.</div>
+    <div class="empty-state">{{ 'Nenhuma pessoa encontrada.' if q else 'Nenhuma pessoa cadastrada.' }}</div>
   {% else %}
 
     <div class="grid">
@@ -383,9 +422,10 @@
     </div>
 
     {% if total_pages > 1 %}
+      {% set q_param = ('&q=' ~ q|urlencode) if q else '' %}
       <div class="pagination">
         {% if page > 1 %}
-          <a href="?page={{ page - 1 }}">&laquo; Anterior</a>
+          <a href="?page={{ page - 1 }}{{ q_param }}">&laquo; Anterior</a>
         {% else %}
           <span class="disabled">&laquo; Anterior</span>
         {% endif %}
@@ -393,7 +433,7 @@
         <span class="current">{{ page }} / {{ total_pages }}</span>
 
         {% if page < total_pages %}
-          <a href="?page={{ page + 1 }}">Próxima &raquo;</a>
+          <a href="?page={{ page + 1 }}{{ q_param }}">Próxima &raquo;</a>
         {% else %}
           <span class="disabled">Próxima &raquo;</span>
         {% endif %}
