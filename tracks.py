@@ -2372,10 +2372,12 @@ def tracks_anomalias():
             "flag":       r["flag"],
         })
     indesejadas_exibidas = sum(1 for c in casos if c["indesejada"])
+    intrusas_exibidas = sum(1 for c in casos if c["intruso"])
     return render_template("tracks_anomalias.html", casos=casos, totais=totais, historico=historico,
                            data=dia.isoformat(), data_br=dia.strftime("%d/%m/%Y"), tipo=tipo,
                            todas=todas, pagina=pagina, total_paginas=total_paginas,
-                           indesejadas_exibidas=indesejadas_exibidas)
+                           indesejadas_exibidas=indesejadas_exibidas,
+                           intrusas_exibidas=intrusas_exibidas)
 
 
 @tracks_bp.route("/tracks/duplicatas")

@@ -298,8 +298,13 @@
       </span>
     </div>
     {% if indesejadas_exibidas %}
-      <button type="button" class="btn-massa" id="btn-massa" onclick="excluirIndesejadas()">
+      <button type="button" class="btn-massa" id="btn-massa" onclick="excluirEmMassa('oc-indesejada', 'indesejada', this)">
         &#128465; Excluir as {{ indesejadas_exibidas }} indesejada(s) exibida(s){% if todas and total_paginas > 1 %} nesta página{% endif %}
+      </button>
+    {% endif %}
+    {% if intrusas_exibidas %}
+      <button type="button" class="btn-massa" id="btn-massa-intr" onclick="excluirEmMassa('oc-intruso', 'intrusa', this)">
+        &#128465; Excluir as {{ intrusas_exibidas }} intrusa(s) exibida(s){% if todas and total_paginas > 1 %} nesta página{% endif %}
       </button>
     {% endif %}
   </form>
@@ -447,11 +452,12 @@
     }
   }
 
-  async function excluirIndesejadas() {
-    const casos = [...document.querySelectorAll('.caso.oc-indesejada:not(.tratado)')];
+  // Exclusão em massa das coletas exibidas de um tipo (classe 'oc-indesejada' ou 'oc-intruso').
+  // Coleta com as duas anomalias sai nos dois casos (a rota fecha os dois eventos).
+  async function excluirEmMassa(classe, rotulo, btn) {
+    const casos = [...document.querySelectorAll(`.caso.${classe}:not(.tratado)`)];
     if (!casos.length) return;
-    if (!confirm(`Excluir ${casos.length} coleta(s) indesejada(s) exibida(s)? A exclusão é definitiva (a estatística é mantida).`)) return;
-    const btn = document.getElementById('btn-massa');
+    if (!confirm(`Excluir ${casos.length} coleta(s) ${rotulo}(s) exibida(s)? A exclusão é definitiva (a estatística é mantida).`)) return;
     btn.disabled = true;
     try {
       const data = await _enviar('/camera300/tracks/api/registros/excluir', { ids: casos.map(c => Number(c.dataset.regId)) });

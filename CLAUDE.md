@@ -673,7 +673,8 @@ O usuário aponta, em cada ocorrência (`detection_record`) da Tela Lista, duas 
   - **Intruso → "↗ Vincular"** (modal com busca por ID + foto, chama a rota `/mover` já existente;
     evento → `vinculada` com destino), **"+ Nova pessoa"** (rota `/nova-pessoa` existente; evento →
     `nova_pessoa`) ou **"🗑 Excluir coleta"**. Os dois primeiros só aparecem quando a coleta está
-    marcada como Intruso.
+    marcada como Intruso. Também há o botão em massa "Excluir as N intrusa(s) exibida(s)" (desde
+    2026-12-09, mesma rota e mesma função JS `excluirEmMassa` do botão das indesejadas).
   - Coleta com as duas anomalias: excluir fecha os dois eventos.
   - `mover_registro`/`nova_pessoa_de_registro` não apagam mais a pessoa de origem vazia se ela tiver
     compras, vínculos manuais ou duplicatas (`_excluir_pessoa_se_vazia`).
