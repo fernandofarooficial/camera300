@@ -661,7 +661,8 @@ O usuário aponta, em cada ocorrência (`detection_record`) da Tela Lista, duas 
   qualquer uma das duas). Botão "📅 Todas as datas" (`?todas=1`, desde 2026-11-11) ignora a data e
   lista as anomalias de todas as datas, paginadas de 50 em 50 (`?pagina=N`, `ANOMALIAS_POR_PAGINA`;
   preserva `tipo`; página fora do intervalo cai na última) — hora exibida com data, totais e
-  histórico passam a ser gerais, e o botão de exclusão em massa age só nas indesejadas da página.
+  histórico passam a ser gerais, e os botões de exclusão em massa (indesejadas e intrusas) agem só
+  nas coletas da página.
   Cada caso mostra a foto coletada lado a lado com a foto base da pessoa
   vinculada (pra conferir Intruso), hora, câmera/loja, scores, link "ID X" pra Lista já filtrada
   por pessoa+data, e os mesmos botões de alternar as anomalias (mesma rota `/anomalia`) — desmarcar
@@ -866,7 +867,7 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `GET /tracks/resumo` → resumo das últimas 30 tracks
 - `GET /tracks/lista` ou `/m/tracks/lista` → listagem paginada de pessoas (5/pág)
 - `GET /tracks/clientes` ou `/m/tracks/clientes` → ordem de chegada dos clientes do dia, com visitas e compras (ver seção "Tela Clientes")
-- `GET /tracks/tabuleiro` ou `/m/tracks/tabuleiro` → grid visual (30/pág)
+- `GET /tracks/tabuleiro` ou `/m/tracks/tabuleiro` → grid visual (30/pág); param `q` = IDs e/ou nome/apelido (mesmo filtro do `ids` da Lista, ver "Tela Lista")
 - `GET /tracks/permanencia` → permanência estimada (5/pág)
 - `GET /tracks/quadro` ou `/m/tracks/quadro` → analytics (gráficos)
 - `GET /tracks/dados` → página de dados/câmeras
@@ -892,7 +893,7 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `POST /tracks/api/registro/<reg_id>/mover` → move registro para outro id_unico
 - `POST /tracks/api/registro/<reg_id>/nova-pessoa` → cria nova pessoa a partir do registro
 - `POST /tracks/api/registro/<reg_id>/anomalia` → marca/desmarca Intruso/Indesejada (ver seção "Anomalias de facial")
-- `POST /tracks/api/registros/excluir` → exclui várias coletas (body `{ids, origem?}`; Tela Anomalias, indesejadas em massa, e Histórico da Lista)
+- `POST /tracks/api/registros/excluir` → exclui várias coletas (body `{ids, origem?}`; Tela Anomalias, indesejadas ou intrusas em massa, e Histórico da Lista)
 - `POST /tracks/api/duplicatas/<principal>/tratar` → tratamento das duplicatas do grupo (ver "Tratamento das duplicatas")
 - `GET|POST|DELETE /tracks/api/pessoa/<id_unico>/duplicatas` → grupo de duplicatas / vincular / desvincular (ver seção "Duplicatas de pessoa")
 - `POST /tracks/api/pessoa/<id_unico>/principal` → torna a pessoa o principal do seu grupo de duplicatas

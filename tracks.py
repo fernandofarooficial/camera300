@@ -1412,7 +1412,7 @@ def excluir_registro(reg_id):
 
 @tracks_bp.route("/tracks/api/registros/excluir", methods=["POST"])
 def excluir_registros():
-    """Exclui várias coletas de uma vez (ex.: todas as indesejadas exibidas). Body: {ids: [...]}."""
+    """Exclui várias coletas de uma vez (ex.: todas as indesejadas ou intrusas exibidas). Body: {ids: [...]}."""
     data = request.get_json(silent=True) or {}
     try:
         ids = sorted({int(i) for i in data.get("ids", [])})
