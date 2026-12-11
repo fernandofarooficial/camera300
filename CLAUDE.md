@@ -162,7 +162,7 @@ Dois pools PostgreSQL no mesmo DSN (`postgresql://fefa_dev:Fd7493dt@72.60.58.241
 | `DUP_SUGESTAO_SCORE` | `0.75` | Similaridade mínima para a busca de sugestões de duplicatas (ver "Sugestões automáticas de duplicatas"). Env var |
 | `FLAG_NOVO_ANONIMO` | `"C"` | Todo novo anônimo é criado como VIP (dispara Telegram) |
 | `HEIMDALL_START_DATE` | `"2026-04-02"` | Configurável via env var |
-| `HEIMDALL_END_DATE` | `"2026-12-31"` | Configurável via env var |
+| `HEIMDALL_END_DATE` | `"2027-12-31"` | Configurável via env var. Fim do período consultado no Heimdall: depois dessa data o reconhecimento para de achar coletas novas, então renovar antes de vencer (era `2026-12-31` até 2026-12-11) |
 | `MICROVIX_CNPJ` | `"49104467000170"` | CNPJ do portal principal |
 | `MICROVIX_CNPJ2` | `"34881719000109"` | CNPJ do segundo portal (se vazio, não adiciona) |
 | `MICROVIX_PORTAIS` | lista automática | Gerada a partir dos CNPJs acima |

@@ -27,7 +27,7 @@ HEIMDALL_READ_TIMEOUT    = int(os.environ.get("HEIMDALL_READ_TIMEOUT",    "45"))
 # Data de início das consultas ao Heimdall. Pode ser sobrescrita via variável de ambiente.
 # Formato ISO: YYYY-MM-DD
 HEIMDALL_START_DATE = os.environ.get("HEIMDALL_START_DATE", "2026-04-02")
-HEIMDALL_END_DATE   = os.environ.get("HEIMDALL_END_DATE",   "2026-12-31")
+HEIMDALL_END_DATE   = os.environ.get("HEIMDALL_END_DATE",   "2027-12-31")
 
 # Flag atribuída a novas pessoas criadas automaticamente pelo sistema.
 FLAG_NOVO_ANONIMO = os.environ.get("FLAG_NOVO_ANONIMO", "C")
