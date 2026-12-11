@@ -945,6 +945,9 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `POST /tracks/api/duplicatas/<principal>/tratar` → tratamento das duplicatas do grupo (ver "Tratamento das duplicatas")
 - `GET|POST|DELETE /tracks/api/pessoa/<id_unico>/duplicatas` → grupo de duplicatas / vincular / desvincular (ver seção "Duplicatas de pessoa")
 - `POST /tracks/api/pessoa/<id_unico>/principal` → torna a pessoa o principal do seu grupo de duplicatas
+- `POST /tracks/api/duplicatas/sugestoes/buscar` → dispara a busca de sugestões de duplicatas em background (body `{dias}`, `null` = todos; 409 se já rodando)
+- `GET /tracks/api/duplicatas/sugestoes/status` → progresso/resultado da busca de sugestões
+- `POST /tracks/api/duplicatas/sugestoes/<id>` → confirma ou rejeita uma sugestão (body `{acao: 'confirmar'|'rejeitar'}`; ver "Sugestões automáticas de duplicatas")
 
 ### Ingestão Microvix
 - `GET /tracks/carga` → log das 20 últimas cargas
