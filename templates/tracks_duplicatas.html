@@ -217,11 +217,50 @@
     .acoes .btn-aplicar:hover { background: #22c55e22; }
     .acoes .btn-aplicar:disabled { opacity: 0.4; cursor: not-allowed; }
 
+    /* ---- Sugestões automáticas ---- */
+    .res-sug { background: #f59e0b22; color: #f59e0b; border: 1px solid #f59e0b44; }
+    .sec-titulo { font-size: 0.95rem; font-weight: 700; color: #f59e0b; margin: 0.25rem 0 0.75rem; }
+    .sec-titulo small { font-weight: 400; color: #64748b; font-size: 0.75rem; margin-left: 0.4rem; }
+    .sug-bar {
+      background: #1a1d27; border: 1px solid #f59e0b33; border-radius: 10px;
+      padding: 0.7rem 1rem; margin-bottom: 1rem; display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;
+      font-size: 0.8rem; color: #94a3b8;
+    }
+    .sug-bar select {
+      background: #0f1117; border: 1px solid #2d3148; border-radius: 6px; color: #e2e8f0;
+      font-size: 0.8rem; padding: 0.35rem 0.5rem; font-family: inherit; color-scheme: dark;
+    }
+    .btn-sug {
+      background: #f59e0b22; border: 1px solid #f59e0b66; color: #f59e0b; border-radius: 6px;
+      padding: 0.4rem 0.9rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; font-family: inherit;
+    }
+    .btn-sug:hover { background: #f59e0b33; }
+    .btn-sug:disabled { opacity: 0.4; cursor: not-allowed; }
+    #sug-status { flex: 1; min-width: 200px; }
+    .sug-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+    .sug {
+      background: #1a1d27; border: 1px solid #f59e0b44; border-radius: 10px; padding: 0.75rem;
+      display: flex; flex-direction: column; gap: 0.5rem;
+    }
+    .sug.feita { opacity: 0.45; }
+    .sug-topo { display: flex; justify-content: space-between; align-items: center; font-size: 0.7rem; color: #64748b; }
+    .sug-score { font-weight: 700; color: #f59e0b; font-size: 0.8rem; }
+    .sug-par { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+    .sug-pessoa { background: #0f1117; border: 1px solid #2d3148; border-radius: 8px; padding: 0.45rem; text-align: center; }
+    .sug-pessoa img, .sug-pessoa .foto-vazia { width: 120px; height: 120px; margin: 0 auto 0.35rem; }
+    .sug-pessoa .membro-nome { white-space: normal; }
+    .sug-msg { font-size: 0.75rem; font-weight: 700; color: #22c55e; text-align: center; }
+    .acoes .btn-rejeitar { color: #ef4444; border-color: #ef444444; }
+    .acoes .btn-rejeitar:hover { background: #ef444422; }
+    .acoes button:disabled { opacity: 0.4; cursor: not-allowed; }
+
     @media (max-width: 600px) {
       header { padding: 0.85rem 1rem; }
       main { padding: 1rem; }
       .resumo { margin-left: 0; }
       .grid { grid-template-columns: 1fr; }
+      .sug-grid { grid-template-columns: 1fr; }
+      .sug-pessoa img, .sug-pessoa .foto-vazia { width: 88px; height: 88px; }
     }
   </style>
 </head>
@@ -248,8 +287,69 @@
     <div class="resumo">
       <span class="res-total">{{ totais.grupos }} grupo(s)</span>
       <span class="res-dup">{{ totais.duplicatas }} duplicata(s)</span>
+      <span class="res-sug">{{ totais.sugestoes }} sugestão(ões)</span>
     </div>
   </form>
+
+  {# ---------- Sugestões automáticas ---------- #}
+  {% set flag_map_s = {'C': 'Cliente', 'A': 'Anônimo', 'F': 'Franqueado', 'E': 'Empregado', 'K': 'Criança', 'P': 'Prestador'} %}
+  <div class="sec-titulo">Sugestões automáticas
+    <small>foto base de um cadastro reconhecida em coleta(s) de outro (similaridade ≥ {{ (dup_sugestao_score * 100)|round|int }}%)</small>
+  </div>
+  <div class="sug-bar">
+    <label for="sug-dias">Buscar entre os cadastros</label>
+    <select id="sug-dias">
+      <option value="7">dos últimos 7 dias</option>
+      <option value="30" selected>dos últimos 30 dias</option>
+      <option value="90">dos últimos 90 dias</option>
+      <option value="0">todos (demorado: ~1,4 s por cadastro)</option>
+    </select>
+    <button type="button" class="btn-sug" id="btn-sug" onclick="buscarSugestoes()">&#128269; Buscar sugestões</button>
+    <span id="sug-status"></span>
+  </div>
+  {% if sugestoes %}
+    <div class="sug-grid">
+      {% for s in sugestoes %}
+        <div class="sug" data-id="{{ s.id }}">
+          <div class="sug-topo">
+            <span>Similaridade <span class="sug-score">{{ s.score_fmt }}</span> · {{ s.tracks }} track(s) em comum</span>
+            <a class="btn-filter" style="padding:0.15rem 0.5rem;font-size:0.7rem"
+               href="/camera300/tracks/lista?ids={{ s.a.id_unico }},{{ s.b.id_unico }}">Ver na Lista</a>
+          </div>
+          <div class="sug-par">
+            {% for p in [s.a, s.b] %}
+              <div class="sug-pessoa">
+                {% if p.foto %}
+                  <img src="{{ p.foto }}" alt="" onerror="this.outerHTML='<div class=foto-vazia>sem foto</div>'" />
+                {% else %}
+                  <div class="foto-vazia">sem foto</div>
+                {% endif %}
+                <div class="membro-nome">
+                  <a href="/camera300/tracks/lista?ids={{ p.id_unico }}" title="Abrir na Lista">ID {{ p.id_unico }}</a>
+                  {{ p.nome or '—' }}{% if p.apelido %} ({{ p.apelido }}){% endif %}
+                </div>
+                <div class="meta">
+                  {{ flag_map_s.get(p.flag, p.flag or 'Sem flag') }} · cadastro {{ p.cadastro }}<br>
+                  {{ p.coletas }} coleta(s) · última {{ p.ultima_coleta }}
+                  {% if p.duplicata_de %}<br>já é duplicata do ID {{ p.duplicata_de }}{% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+          <div class="acoes">
+            <button type="button" class="btn-aplicar" onclick="decidirSugestao(this, 'confirmar')"
+                    title="Vincular como duplicatas (o de menor ID, ou o grupo dele, fica como principal)">&#10003; É a mesma pessoa</button>
+            <button type="button" class="btn-rejeitar" onclick="decidirSugestao(this, 'rejeitar')"
+                    title="Não sugerir mais este par">&#10005; Não é</button>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state" style="padding:1.5rem">Nenhuma sugestão pendente{% if q %} para "{{ q }}"{% endif %}.</div>
+  {% endif %}
+
+  <div class="sec-titulo" style="color:#ec4899">Grupos de duplicatas</div>
 
   {% macro membro(p, principal) %}
     {% set flag_map = {'C': 'Cliente', 'A': 'Anônimo', 'F': 'Franqueado', 'E': 'Empregado', 'K': 'Criança', 'P': 'Prestador'} %}
@@ -323,6 +423,90 @@
 {% include "_duplicatas_modal.html" %}
 
 <script>
+  /* ---- Sugestões automáticas ---- */
+  let _sugTimer = null;
+
+  function _mostrarStatusSug(st) {
+    const el = document.getElementById('sug-status');
+    const btn = document.getElementById('btn-sug');
+    btn.disabled = !!st.rodando;
+    if (!st.inicio) { el.textContent = ''; return; }
+    const escopo = st.dias ? `últimos ${st.dias} dias` : 'todos os cadastros';
+    if (st.rodando) {
+      const total = st.total == null ? '…' : st.total;
+      el.textContent = `Buscando (${escopo}): ${st.processadas}/${total} cadastro(s) · ${st.novas} sugestão(ões) nova(s)` +
+                       (st.erros ? ` · ${st.erros} erro(s)` : '') + ` · início ${st.inicio}`;
+    } else {
+      el.textContent = `Última busca (${escopo}) terminou ${st.fim || ''}: ${st.processadas} cadastro(s), ` +
+                       `${st.novas} sugestão(ões) nova(s)` + (st.erros ? `, ${st.erros} erro(s)` : '') +
+                       (st.resultado && st.resultado !== 'ok' ? ` — ${st.resultado}` : '');
+    }
+  }
+
+  async function _pollSugestoes() {
+    try {
+      const st = await (await fetch('/camera300/tracks/api/duplicatas/sugestoes/status')).json();
+      _mostrarStatusSug(st);
+      if (st.rodando) {
+        _sugTimer = setTimeout(_pollSugestoes, 3000);
+      } else if (_sugTimer !== null && st.novas) {
+        location.reload();   // terminou uma busca acompanhada nesta página e achou novidades
+      }
+    } catch (err) { /* tenta de novo no próximo clique/recarga */ }
+  }
+
+  async function buscarSugestoes() {
+    const dias = Number(document.getElementById('sug-dias').value) || null;
+    if (!dias && !confirm('Buscar entre TODOS os cadastros? Pode levar mais de uma hora (roda em segundo plano; pode fechar a página).')) return;
+    document.getElementById('btn-sug').disabled = true;
+    try {
+      const resp = await fetch('/camera300/tracks/api/duplicatas/sugestoes/buscar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dias }),
+      });
+      const data = await resp.json();
+      if (!data.success) alert(data.error || 'Erro ao iniciar a busca.');
+      _sugTimer = 0;
+      _pollSugestoes();
+    } catch (err) {
+      alert('Falha na requisição.');
+      document.getElementById('btn-sug').disabled = false;
+    }
+  }
+
+  async function decidirSugestao(btn, acao) {
+    const card = btn.closest('.sug');
+    card.querySelectorAll('.acoes button').forEach(b => b.disabled = true);
+    try {
+      const resp = await fetch(`/camera300/tracks/api/duplicatas/sugestoes/${card.dataset.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ acao }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.success) {
+        card.classList.add('feita');
+        const msg = document.createElement('div');
+        msg.className = 'sug-msg';
+        msg.textContent = acao === 'confirmar'
+          ? `✓ Vinculadas como duplicatas${data.principal ? ' (principal ID ' + data.principal + ')' : ''} — recarregue para ver o grupo`
+          : '✕ Rejeitada — não será sugerida de novo';
+        if (acao === 'rejeitar') msg.style.color = '#ef4444';
+        card.querySelector('.acoes').replaceWith(msg);
+      } else {
+        alert('Erro: ' + (data.error || resp.status));
+        card.querySelectorAll('.acoes button').forEach(b => b.disabled = false);
+      }
+    } catch (err) {
+      alert('Falha na requisição.');
+      card.querySelectorAll('.acoes button').forEach(b => b.disabled = false);
+    }
+  }
+
+  _mostrarStatusSug({{ sug_estado|tojson }});
+  {% if sug_estado.rodando %}_sugTimer = 0; _pollSugestoes();{% endif %}
+
   function mudouAcao(sel) {
     const linha = sel.closest('.trat-linha');
     linha.classList.toggle('outro', sel.value === 'outro');

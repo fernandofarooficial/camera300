@@ -157,7 +157,9 @@ Dois pools PostgreSQL no mesmo DSN (`postgresql://fefa_dev:Fd7493dt@72.60.58.241
 
 | Variável | Padrão | Observação |
 |---|---|---|
-| `SCORE_MINIMO` | `0.72` | Score mínimo de reconhecimento facial |
+| `SCORE_MINIMO` | `0.70` | Score mínimo de **detecção** (`face_det_score`, qualidade do rosto) — valor único usado no pipeline (`app.py`), em `admin_people` (`db.py`) e em `/tracks/resumo` (antes `0.72`, e `0.73` fixo no resumo; unificado em 2026-12-09). Env var `SCORE_MINIMO` |
+| `HEIMDALL_CONFIDENCE` | `0.70` | Similaridade mínima de **reconhecimento** (`face_recgn_score`) pedida ao Heimdall (`confidence` em `query_heimdall`; antes `"0.7"` fixo no código). Métrica diferente de `SCORE_MINIMO`. Env var |
+| `DUP_SUGESTAO_SCORE` | `0.75` | Similaridade mínima para a busca de sugestões de duplicatas (ver "Sugestões automáticas de duplicatas"). Env var |
 | `FLAG_NOVO_ANONIMO` | `"C"` | Todo novo anônimo é criado como VIP (dispara Telegram) |
 | `HEIMDALL_START_DATE` | `"2026-04-02"` | Configurável via env var |
 | `HEIMDALL_END_DATE` | `"2026-12-31"` | Configurável via env var |
@@ -539,6 +541,13 @@ rota da exclusão em massa da Tela Anomalias, body `{ids, origem: 'historico'}` 
 texto do `trace`). A seleção é mantida ao trocar de página (Set `_histSel` no JS) e zera ao abrir o
 histórico de outra pessoa.
 
+**Mover vários (desde 2026-12-09):** "↗ Mover N marcado(s)" abre o mesmo modal de mover em modo
+"vários" (`_moverIds` no JS) e chama `POST /tracks/api/registros/mover` (`mover_registros`, body
+`{ids, id_unico}`), numa transação. A lógica é a de `mover_registro` extraída pra `_mover_coletas`
+(usada pelas duas rotas): limpa `is_intruder`, fecha eventos de Intruso como `vinculada` e remove as
+pessoas de origem que ficarem vazias (`_excluir_pessoa_se_vazia`). Retorna
+`{success, movidos, pessoas_excluidas}`; se a pessoa do histórico for removida, o modal fecha.
+
 **Nova pessoa com vários (desde 2026-12-09):** a mesma seleção (checkbox "marcar") alimenta o botão
 "➕ Nova pessoa com N marcado(s)", que chama `POST /tracks/api/registros/nova-pessoa`
 (`nova_pessoa_de_registros`, body `{ids}`) e cria **uma** pessoa com todas as coletas marcadas —
@@ -600,6 +609,7 @@ Rotas (`tracks.py`):
 - `POST /tracks/api/pessoa/<id>/duplicatas` → body `{ids: [...]}`, vincula ao grupo de `<id>`.
 - `DELETE /tracks/api/pessoa/<id>/duplicatas` → desvincula `<id>` (volta a ser independente).
 - `POST /tracks/api/pessoa/<id>/principal` → torna `<id>` o principal do grupo (ver Tela Duplicatas abaixo).
+- `POST /tracks/api/duplicatas/sugestoes/buscar`, `GET .../sugestoes/status`, `POST .../sugestoes/<id>` → sugestões automáticas (ver "Sugestões automáticas de duplicatas").
 
 UI: modal único em `templates/_duplicatas_modal.html` (CSS+HTML+JS próprios, prefixo `dup-`),
 incluído via `{% include %}` em `tracks_lista.html`, `tracks_tabuleiro.html` e `tracks_duplicatas.html` — diferente do modal de
@@ -639,6 +649,32 @@ lote) e roda numa transação.
 usuário). O chip âmbar "N compra(s)" no card mostra o que iria junto/bloquearia a exclusão.
 `DELETE /tracks/api/pessoa/<id>` (Lista) também passou a usar `_excluir_pessoa_e_coletas` (fecha os
 eventos e promove o principal), mas **não** bloqueia por compra — comportamento da Lista mantido.
+
+### Sugestões automáticas de duplicatas (desde 2026-12-09)
+
+No topo da Tela Duplicatas, seção "Sugestões automáticas": o botão "🔍 Buscar sugestões" (escopo:
+cadastros dos últimos 7/30/90 dias ou todos) dispara `POST /tracks/api/duplicatas/sugestoes/buscar`
+(body `{dias}`, `null` = todos; 409 se já rodando), que roda `_buscar_sugestoes_duplicatas` numa
+thread (flag `_sug_estado` + `_sug_lock`, mesmo padrão da Limpeza; progresso em
+`GET /tracks/api/duplicatas/sugestoes/status`, acompanhado pela página a cada 3s). Para cada pessoa
+do escopo consulta o Heimdall com a **foto base** (`reference_track_id`, `query_heimdall(..., log=False)`
+pra não poluir o tracer) e olha de quem são as coletas que casaram com `face_recgn_score >=
+DUP_SUGESTAO_SCORE` (0.75): coletas de **outra** pessoa, fora do grupo de duplicatas dela, viram um par
+em `faciais.duplicate_suggestions` (score = maior similaridade; `matched_records` = nº de tracks do outro
+cadastro que casaram). Custo: ≈1,3 s por cadastro (144 cadastros de 7 dias = 187 s; todos ≈ 1h20);
+usa 1 das 3 vagas do semáforo do Heimdall, sobrando 2 pro pipeline. Thread morre num restart do
+serviço (é só disparar de novo — re-buscar é idempotente).
+
+- Cada par aparece com as duas fotos, dados e "Ver na Lista"; ordenado por score. Filtro `?q=` da tela
+  vale também pras sugestões. Pares cujas pessoas já estão no mesmo grupo não aparecem.
+- **"✓ É a mesma pessoa"** → `POST /tracks/api/duplicatas/sugestoes/<id>` `{acao: 'confirmar'}`: vincula via
+  `_vincular_ao_grupo` (mesma lógica de `vincular_duplicatas`, extraída pra helper) com o cadastro de
+  menor ID (ou o grupo dele) como principal; abre o evento de duplicata normalmente. **"✕ Não é"** →
+  `{acao: 'rejeitar'}`: o par não volta a ser sugerido (o upsert só atualiza pares `pendente`).
+- Tabela `faciais.duplicate_suggestions` (`person_a_id < person_b_id`, `UNIQUE`, FKs `ON DELETE CASCADE`
+  → some junto quando uma das pessoas é excluída/juntada; `status` `pendente|confirmada|rejeitada`,
+  `decided_at`). Migration ad-hoc em 2026-12-09 (sem arquivo versionado); schema em `doc_faciais.sql`.
+- Primeira busca (7 dias, 2026-12-09, na validação) gerou 4 sugestões pendentes.
 
 ---
 
@@ -883,7 +919,7 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `GET /tracks/dados` → página de dados/câmeras
 - `GET /tracks/relatorios` → relatório estatístico de coletas/duplicatas/anomalias (params: `data_ini`, `data_fim`, `store`, `camera`; ver seção "Relatórios")
 - `GET /tracks/anomalias` → ocorrências Intruso/Indesejada de um dia ou de todas as datas (params: `data`, `tipo`, `todas`, `pagina`; ver seção "Anomalias de facial")
-- `GET /tracks/duplicatas` → grupos de duplicatas (param: `q`; ver seção "Duplicatas de pessoa")
+- `GET /tracks/duplicatas` → grupos de duplicatas + sugestões automáticas pendentes (param: `q`; ver seção "Duplicatas de pessoa")
 - `GET /tracks/heatmap` → página do mapa de calor (params: `camera_id`, `data_ini`, `data_fim`)
 - `GET /tracks/heatmap/img` → proxy autenticado de imagens do heatmap (param `url`)
 - `GET /tracks/snapshot/<camera_id>` → frame RTSP via OpenCV
@@ -903,6 +939,7 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `POST /tracks/api/registro/<reg_id>/mover` → move registro para outro id_unico
 - `POST /tracks/api/registro/<reg_id>/nova-pessoa` → cria nova pessoa a partir do registro
 - `POST /tracks/api/registro/<reg_id>/anomalia` → marca/desmarca Intruso/Indesejada (ver seção "Anomalias de facial")
+- `POST /tracks/api/registros/mover` → move várias coletas para uma pessoa existente (body `{ids, id_unico}`; Histórico da Lista)
 - `POST /tracks/api/registros/nova-pessoa` → cria uma nova pessoa com várias coletas (body `{ids}`; Histórico da Lista)
 - `POST /tracks/api/registros/excluir` → exclui várias coletas (body `{ids, origem?}`; Tela Anomalias, indesejadas ou intrusas em massa, e Histórico da Lista)
 - `POST /tracks/api/duplicatas/<principal>/tratar` → tratamento das duplicatas do grupo (ver "Tratamento das duplicatas")
@@ -943,7 +980,6 @@ thread background em `app.py`, mesmo padrão de `adequar_bases` (flag `_limpeza_
 - `config.py` — credenciais e token Telegram hardcoded como defaults (vazam no repositório).
 - `db.py` — `criar_pessoa` usa `FLAG_NOVO_ANONIMO` (default `"C"`) → todo novo anônimo dispara Telegram.
 - `tracks.py:576` (`tracks_permanencia`) — permanência estimada em 30 min quando há só 1 registro ou diferença < 2 min (linha pode se mover; buscar por `estimado = True`).
-- `tracks_resumo` — threshold `0.73` hardcoded em vez de usar `SCORE_MINIMO`.
 - Dado (não bug de código): portal `18922` (loja POA/IGOR) sem nenhuma `data_baixa` nova em `microvix_faturas` desde 2025-11-23, confirmado na origem (API). Portal `19926` (Itapema) nunca recebe baixa pra faturas `receber_pagar='R'`, só `'P'`. Ver seção "LinxFaturas — duas consultas" para detalhes.
 - **Risco cross-projeto não verificado (2026-09-07):** a constraint `uq_store_bill UNIQUE (store_id, bill)` de `faciais.person_purchases` foi trocada por `uq_store_bill_serie UNIQUE (store_id, bill, serie)` (ver "Tabelas envolvidas" na Tela Caixa; a tabela passou brevemente por uma versão intermediária com `serie`+`data`, mas `data` foi removida no mesmo dia). O fluxo `manual_purchase_links` do `retail_analytics` "grava/corrige `faciais.person_purchases` diretamente" ao confirmar um vínculo manual — se esse código fizer `INSERT ... ON CONFLICT (store_id, bill)` explícito (não verificado nesta sessão, sem acesso ao repo do `retail_analytics`), essa gravação passa a falhar (`there is no unique or exclusion constraint matching the ON CONFLICT specification`) até ser ajustado lá também.
 

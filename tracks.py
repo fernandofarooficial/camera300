@@ -12,7 +12,7 @@ from flask import Blueprint, render_template, jsonify, request, Response, send_f
 from requests_toolbelt import MultipartEncoder
 from datetime import datetime, timedelta, date
 
-from config import get_faciais_conn, release_faciais_conn, get_pg_conn, release_pg_conn, HEIMDALL_URL, HEIMDALL_IMAGE_BASE, HEIMDALL_START_DATE, HEIMDALL_END_DATE, HEIMDALL_CONNECT_TIMEOUT, HEIMDALL_READ_TIMEOUT, ZIONS_API_URL, ZIONS_TOKEN, hoje_local, agora_local
+from config import get_faciais_conn, release_faciais_conn, get_pg_conn, release_pg_conn, HEIMDALL_URL, HEIMDALL_IMAGE_BASE, HEIMDALL_START_DATE, HEIMDALL_END_DATE, HEIMDALL_CONNECT_TIMEOUT, HEIMDALL_READ_TIMEOUT, ZIONS_API_URL, ZIONS_TOKEN, hoje_local, agora_local, SCORE_MINIMO, HEIMDALL_CONFIDENCE, DUP_SUGESTAO_SCORE
 from tracer import trace
 
 # Limita chamadas simultâneas ao Heimdall para evitar sobrecarga do servidor
@@ -163,12 +163,14 @@ def get_last_track_ids(limit=5):
         release_faciais_conn(conn)
 
 
-def query_heimdall(track_id):
-    trace(track_id, f"query_heimdall: POST {HEIMDALL_URL} (câmeras: {CAMERA_IDS})")
+def query_heimdall(track_id, log=True):
+    """log=False não registra no tracer (busca de sugestões de duplicatas: milhares de consultas)."""
+    if log:
+        trace(track_id, f"query_heimdall: POST {HEIMDALL_URL} (câmeras: {CAMERA_IDS})")
     try:
         fields = [
             ("track_id",   track_id),
-            ("confidence", "0.7"),
+            ("confidence", str(HEIMDALL_CONFIDENCE)),
             ("start_date", HEIMDALL_START_DATE),
             ("end_date",   HEIMDALL_END_DATE),
         ]
@@ -192,7 +194,8 @@ def query_heimdall(track_id):
         # trace(track_id, f"query_heimdall: resposta OK ({resp.status_code})")
         return resp.json(), None
     except requests.exceptions.Timeout as e:
-        trace(track_id, f"query_heimdall: TIMEOUT ({HEIMDALL_CONNECT_TIMEOUT}s connect / {HEIMDALL_READ_TIMEOUT}s read) → {e}")
+        if log:
+            trace(track_id, f"query_heimdall: TIMEOUT ({HEIMDALL_CONNECT_TIMEOUT}s connect / {HEIMDALL_READ_TIMEOUT}s read) → {e}")
         return None, f"Timeout: {e}"
     except requests.exceptions.RequestException as e:
         # trace(track_id, f"query_heimdall: ERRO de rede → {e}")
@@ -335,7 +338,7 @@ def tracks_resumo():
             for face in matches:
                 score_raw = face.get("face_det_score")
                 try:
-                    if score_raw is None or float(score_raw) < 0.73:
+                    if score_raw is None or float(score_raw) < SCORE_MINIMO:
                         continue
                 except (ValueError, TypeError):
                     continue
@@ -1199,32 +1202,11 @@ def vincular_duplicatas(id_unico):
     conn = get_faciais_conn()
     try:
         cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        principal = _principal_de(cursor, id_unico)
-        if principal is None:
+        principal, erro, status = _vincular_ao_grupo(cursor, id_unico, ids)
+        if erro:
+            conn.rollback()
             cursor.close()
-            return jsonify({"error": f"Pessoa {id_unico} não encontrada"}), 404
-
-        cursor.execute(
-            "SELECT person_id, COALESCE(duplicate_of_person_id, person_id) AS principal FROM people WHERE person_id = ANY(%s)",
-            (ids,),
-        )
-        principais_de = {r["person_id"]: r["principal"] for r in cursor.fetchall()}
-        faltando = [i for i in ids if i not in principais_de]
-        if faltando:
-            cursor.close()
-            return jsonify({"error": "Pessoa(s) não encontrada(s): " + ", ".join(map(str, faltando))}), 404
-
-        # Cada id traz o grupo inteiro dele (principal + duplicatas): vincular só o id, quando ele é
-        # duplicata de outro grupo, deixaria o principal antigo para trás, separado do resto.
-        absorvidos = sorted({p for p in principais_de.values() if p != principal})
-        if not absorvidos:
-            cursor.close()
-            return jsonify({"error": "ID(s) informado(s) já estão neste grupo"}), 400
-        cursor.execute(
-            "UPDATE people SET duplicate_of_person_id = %s WHERE person_id = ANY(%s) OR duplicate_of_person_id = ANY(%s)",
-            (principal, absorvidos, absorvidos),
-        )
-        _abrir_eventos_grupo(cursor, principal)
+            return jsonify({"error": erro}), status
         conn.commit()
         cursor.close()
     except Exception:
@@ -1233,6 +1215,35 @@ def vincular_duplicatas(id_unico):
     finally:
         release_faciais_conn(conn)
     return jsonify({"success": True, "principal": principal})
+
+
+def _vincular_ao_grupo(cursor, id_unico, ids):
+    """Vincula ids ao grupo de duplicatas de id_unico (sem commit). Retorna (principal, erro, http_status);
+    erro None = ok. Usado por vincular_duplicatas e pela confirmação de sugestões."""
+    principal = _principal_de(cursor, id_unico)
+    if principal is None:
+        return None, f"Pessoa {id_unico} não encontrada", 404
+
+    cursor.execute(
+        "SELECT person_id, COALESCE(duplicate_of_person_id, person_id) AS principal FROM people WHERE person_id = ANY(%s)",
+        (list(ids),),
+    )
+    principais_de = {r["person_id"]: r["principal"] for r in cursor.fetchall()}
+    faltando = [i for i in ids if i not in principais_de]
+    if faltando:
+        return None, "Pessoa(s) não encontrada(s): " + ", ".join(map(str, faltando)), 404
+
+    # Cada id traz o grupo inteiro dele (principal + duplicatas): vincular só o id, quando ele é
+    # duplicata de outro grupo, deixaria o principal antigo para trás, separado do resto.
+    absorvidos = sorted({p for p in principais_de.values() if p != principal})
+    if not absorvidos:
+        return None, "ID(s) informado(s) já estão neste grupo", 400
+    cursor.execute(
+        "UPDATE people SET duplicate_of_person_id = %s WHERE person_id = ANY(%s) OR duplicate_of_person_id = ANY(%s)",
+        (principal, absorvidos, absorvidos),
+    )
+    _abrir_eventos_grupo(cursor, principal)
+    return principal, None, 200
 
 
 @tracks_bp.route("/tracks/api/pessoa/<int:id_unico>/duplicatas", methods=["DELETE"])
@@ -1513,17 +1524,7 @@ def mover_registro(reg_id):
             release_faciais_conn(conn)
             return jsonify({"error": f"Pessoa {id_unico} não encontrada"}), 404
 
-        cursor.execute("SELECT person_id AS id_unico FROM detection_records WHERE detection_record_id = %s", (reg_id,))
-        row = cursor.fetchone()
-        id_unico_original = row["id_unico"] if row else None
-
-        _fechar_eventos_coleta(cursor, [reg_id], "vinculada", tipos=("intruso",), destino=id_unico)
-        cursor.execute("UPDATE detection_records SET person_id = %s, is_intruder = FALSE WHERE detection_record_id = %s", (id_unico, reg_id))
-
-        pessoa_excluida = False
-        if id_unico_original and id_unico_original != id_unico:
-            pessoa_excluida = _excluir_pessoa_se_vazia(cursor, id_unico_original)
-
+        pessoa_excluida = bool(_mover_coletas(cursor, [reg_id], id_unico))
         conn.commit()
         cursor.close()
     except Exception:
@@ -1532,6 +1533,54 @@ def mover_registro(reg_id):
     finally:
         release_faciais_conn(conn)
     return jsonify({"success": True, "pessoa_excluida": pessoa_excluida})
+
+
+def _mover_coletas(cursor, reg_ids, destino):
+    """Move as coletas reg_ids para a pessoa destino (limpa Intruso e fecha o evento como
+    `vinculada`). Pessoas de origem que ficarem vazias são removidas (_excluir_pessoa_se_vazia).
+    Retorna a lista de pessoas de origem removidas."""
+    cursor.execute("SELECT DISTINCT person_id FROM detection_records WHERE detection_record_id = ANY(%s)",
+                   (list(reg_ids),))
+    origens = sorted(r["person_id"] for r in cursor.fetchall() if r["person_id"] and r["person_id"] != destino)
+    _fechar_eventos_coleta(cursor, reg_ids, "vinculada", tipos=("intruso",), destino=destino)
+    cursor.execute("UPDATE detection_records SET person_id = %s, is_intruder = FALSE WHERE detection_record_id = ANY(%s)",
+                   (destino, list(reg_ids)))
+    return [pid for pid in origens if _excluir_pessoa_se_vazia(cursor, pid)]
+
+
+@tracks_bp.route("/tracks/api/registros/mover", methods=["POST"])
+def mover_registros():
+    """Move várias coletas para uma pessoa existente (Histórico da Lista). Body: {ids, id_unico}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        ids = sorted({int(i) for i in data.get("ids", [])})
+        destino = int(data.get("id_unico"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "ids/id_unico inválidos"}), 400
+    if not ids:
+        return jsonify({"error": "Informe ao menos um ID"}), 400
+    conn = get_faciais_conn()
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cursor.execute("SELECT 1 FROM people WHERE person_id = %s", (destino,))
+        if cursor.fetchone() is None:
+            cursor.close()
+            return jsonify({"error": f"Pessoa {destino} não encontrada"}), 404
+        cursor.execute("SELECT COUNT(*) AS n FROM detection_records WHERE detection_record_id = ANY(%s)", (ids,))
+        achados = cursor.fetchone()["n"]
+        if achados != len(ids):
+            cursor.close()
+            return jsonify({"error": f"{len(ids) - achados} coleta(s) não encontrada(s) — recarregue o histórico"}), 404
+        excluidas = _mover_coletas(cursor, ids, destino)
+        conn.commit()
+        cursor.close()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_faciais_conn(conn)
+    trace("SISTEMA", f"histórico: {len(ids)} coleta(s) movida(s) para a pessoa {destino}")
+    return jsonify({"success": True, "movidos": len(ids), "pessoas_excluidas": excluidas})
 
 
 @tracks_bp.route("/tracks/api/registro/<int:reg_id>/nova-pessoa", methods=["POST"])
@@ -2454,6 +2503,211 @@ def tracks_anomalias():
                            intrusas_exibidas=intrusas_exibidas)
 
 
+# ---- Sugestões automáticas de duplicatas (faciais.duplicate_suggestions) ----
+# Para cada pessoa do escopo, consulta o Heimdall com a foto base (reference_track_id) e vê de quem
+# são as coletas que casaram (face_recgn_score >= DUP_SUGESTAO_SCORE). Coletas de OUTRA pessoa (fora
+# do grupo de duplicatas dela) viram um par sugerido. Roda em thread (≈1,4s por pessoa).
+
+_sug_lock = threading.Lock()
+_sug_estado = {"rodando": False}
+
+
+def _buscar_sugestoes_duplicatas(dias):
+    """dias = só pessoas cadastradas nos últimos N dias; None = todas."""
+    conn = get_faciais_conn()
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        filtro = "AND created_at >= %s" if dias else ""
+        params = [hoje_local() - timedelta(days=dias)] if dias else []
+        cursor.execute(f"""SELECT person_id, reference_track_id FROM people
+                           WHERE reference_track_id IS NOT NULL {filtro} ORDER BY person_id DESC""", params)
+        pessoas = cursor.fetchall()
+        cursor.close()
+        conn.rollback()
+    finally:
+        release_faciais_conn(conn)
+    _sug_estado.update(total=len(pessoas))
+
+    for p in pessoas:
+        pid = p["person_id"]
+        data, erro = query_heimdall(str(p["reference_track_id"]), log=False)
+        if erro:
+            _sug_estado["erros"] += 1
+        tracks_score = {}
+        for m in (data or {}).get("matches") or []:
+            try:
+                s = float(m.get("face_recgn_score") or 0)
+            except (TypeError, ValueError):
+                continue
+            tid = m.get("track_id")
+            if tid and s >= DUP_SUGESTAO_SCORE and s > tracks_score.get(tid, 0):
+                tracks_score[tid] = s
+        if tracks_score:
+            conn = get_faciais_conn()
+            try:
+                cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+                cursor.execute(
+                    """SELECT DISTINCT r.track_id, r.person_id, COALESCE(o.duplicate_of_person_id, o.person_id) AS grupo
+                       FROM detection_records r JOIN people o ON o.person_id = r.person_id
+                       WHERE r.track_id = ANY(%s)""",
+                    (list(tracks_score),),
+                )
+                linhas = cursor.fetchall()
+                cursor.execute("SELECT COALESCE(duplicate_of_person_id, person_id) AS grupo FROM people WHERE person_id = %s",
+                               (pid,))
+                meu = cursor.fetchone()
+                outros = {}  # person_id -> [score máximo, nº de tracks]
+                for r in linhas:
+                    if meu is None or r["person_id"] == pid or r["grupo"] == meu["grupo"]:
+                        continue
+                    o = outros.setdefault(r["person_id"], [0, 0])
+                    o[0] = max(o[0], tracks_score[r["track_id"]])
+                    o[1] += 1
+                for outro, (score, n) in outros.items():
+                    a, b = sorted((pid, outro))
+                    cursor.execute(
+                        """INSERT INTO duplicate_suggestions (person_a_id, person_b_id, score, matched_records)
+                           VALUES (%s, %s, %s, %s)
+                           ON CONFLICT (person_a_id, person_b_id) DO UPDATE
+                             SET score = GREATEST(duplicate_suggestions.score, EXCLUDED.score),
+                                 matched_records = GREATEST(duplicate_suggestions.matched_records, EXCLUDED.matched_records),
+                                 updated_at = now()
+                             WHERE duplicate_suggestions.status = 'pendente'
+                           RETURNING (xmax = 0) AS nova""",
+                        (a, b, round(score, 4), n),
+                    )
+                    row = cursor.fetchone()
+                    if row and row["nova"]:
+                        _sug_estado["novas"] += 1
+                conn.commit()
+                cursor.close()
+            except Exception:
+                conn.rollback()
+                _sug_estado["erros"] += 1
+            finally:
+                release_faciais_conn(conn)
+        _sug_estado["processadas"] += 1
+
+
+def _rodar_busca_sugestoes(dias):
+    try:
+        _buscar_sugestoes_duplicatas(dias)
+        _sug_estado["resultado"] = "ok"
+    except Exception as e:  # noqa: BLE001 — registra e libera a flag
+        _sug_estado["resultado"] = f"erro: {e}"
+    finally:
+        _sug_estado["fim"] = agora_local().strftime("%d/%m/%Y %H:%M:%S")
+        _sug_estado["rodando"] = False
+        trace("SISTEMA", f"duplicatas: busca de sugestões terminou ({_sug_estado.get('processadas')} pessoa(s), "
+                         f"{_sug_estado.get('novas')} sugestão(ões) nova(s), {_sug_estado.get('erros')} erro(s))")
+
+
+@tracks_bp.route("/tracks/api/duplicatas/sugestoes/buscar", methods=["POST"])
+def buscar_sugestoes_duplicatas():
+    """Dispara a busca em background. Body: {dias: N} (só cadastros dos últimos N dias) ou {dias: null} (todos)."""
+    data = request.get_json(silent=True) or {}
+    dias = data.get("dias")
+    try:
+        dias = int(dias) if dias not in (None, "", 0, "0") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "dias inválido"}), 400
+    with _sug_lock:
+        if _sug_estado.get("rodando"):
+            return jsonify({"error": "Busca já em andamento"}), 409
+        _sug_estado.clear()
+        _sug_estado.update(rodando=True, dias=dias, total=None, processadas=0, novas=0, erros=0,
+                           inicio=agora_local().strftime("%d/%m/%Y %H:%M:%S"), fim=None, resultado=None)
+    threading.Thread(target=_rodar_busca_sugestoes, args=(dias,), daemon=True).start()
+    trace("SISTEMA", f"duplicatas: busca de sugestões iniciada ({'últimos ' + str(dias) + ' dias' if dias else 'todos os cadastros'})")
+    return jsonify({"success": True})
+
+
+@tracks_bp.route("/tracks/api/duplicatas/sugestoes/status")
+def status_sugestoes_duplicatas():
+    return jsonify(dict(_sug_estado))
+
+
+@tracks_bp.route("/tracks/api/duplicatas/sugestoes/<int:sid>", methods=["POST"])
+def decidir_sugestao_duplicata(sid):
+    """Body: {acao: 'confirmar' | 'rejeitar'}. Confirmar vincula o par como duplicata (o cadastro de menor
+    ID, ou o grupo dele, fica como principal); rejeitar faz o par nunca mais ser sugerido."""
+    acao = (request.get_json(silent=True) or {}).get("acao")
+    if acao not in ("confirmar", "rejeitar"):
+        return jsonify({"error": "acao deve ser confirmar ou rejeitar"}), 400
+    conn = get_faciais_conn()
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cursor.execute("SELECT person_a_id, person_b_id, status FROM duplicate_suggestions WHERE suggestion_id = %s FOR UPDATE",
+                       (sid,))
+        s = cursor.fetchone()
+        if s is None:
+            cursor.close()
+            return jsonify({"error": "Sugestão não encontrada (uma das pessoas pode ter sido excluída)"}), 404
+        principal = None
+        if acao == "confirmar":
+            principal, erro, status = _vincular_ao_grupo(cursor, s["person_a_id"], [s["person_b_id"]])
+            if erro and status != 400:   # 400 = já estão no mesmo grupo: só marca como confirmada
+                conn.rollback()
+                cursor.close()
+                return jsonify({"error": erro}), status
+        cursor.execute("UPDATE duplicate_suggestions SET status = %s, decided_at = now(), updated_at = now() WHERE suggestion_id = %s",
+                       ("confirmada" if acao == "confirmar" else "rejeitada", sid))
+        conn.commit()
+        cursor.close()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_faciais_conn(conn)
+    return jsonify({"success": True, "principal": principal})
+
+
+def _sugestoes_pendentes(cursor):
+    """Pares pendentes cujas pessoas ainda não estão no mesmo grupo, maior score primeiro."""
+    cursor.execute(
+        """
+        SELECT s.suggestion_id, s.score, s.matched_records, s.updated_at, s.person_a_id, s.person_b_id
+        FROM duplicate_suggestions s
+        JOIN people a ON a.person_id = s.person_a_id
+        JOIN people b ON b.person_id = s.person_b_id
+        WHERE s.status = 'pendente'
+          AND COALESCE(a.duplicate_of_person_id, a.person_id) <> COALESCE(b.duplicate_of_person_id, b.person_id)
+        ORDER BY s.score DESC, s.matched_records DESC
+        LIMIT 200
+        """
+    )
+    sugestoes = cursor.fetchall()
+    ids = sorted({s["person_a_id"] for s in sugestoes} | {s["person_b_id"] for s in sugestoes})
+    pessoas = {}
+    if ids:
+        cursor.execute(
+            """
+            SELECT p.person_id AS id_unico, p.full_name AS nome, p.nickname AS apelido, p.person_type_id AS flag,
+                   p.created_at, p.duplicate_of_person_id AS duplicata_de, c.coletas, c.ultima_coleta,
+                   (SELECT r.image_path FROM detection_records r
+                    WHERE r.track_id = p.reference_track_id AND r.image_path IS NOT NULL
+                    ORDER BY r.detection_score DESC LIMIT 1) AS image_path
+            FROM people p
+            LEFT JOIN LATERAL (SELECT COUNT(*) AS coletas, MAX(r.created_at) AS ultima_coleta
+                               FROM detection_records r WHERE r.person_id = p.person_id) c ON TRUE
+            WHERE p.person_id = ANY(%s)
+            """,
+            (ids,),
+        )
+        for r in cursor.fetchall():
+            pessoas[r["id_unico"]] = {
+                "id_unico": r["id_unico"], "nome": r["nome"], "apelido": r["apelido"], "flag": r["flag"],
+                "duplicata_de": r["duplicata_de"],
+                "foto": HEIMDALL_IMAGE_BASE + r["image_path"] if r["image_path"] else None,
+                "cadastro": r["created_at"].strftime("%d/%m/%Y") if r["created_at"] else "—",
+                "coletas": r["coletas"] or 0,
+                "ultima_coleta": fmt_timestamp(r["ultima_coleta"]) if r["ultima_coleta"] else "—",
+            }
+    return [{"id": s["suggestion_id"], "score": float(s["score"]), "score_fmt": fmt_score(s["score"]),
+             "tracks": s["matched_records"], "a": pessoas[s["person_a_id"]], "b": pessoas[s["person_b_id"]]}
+            for s in sugestoes if s["person_a_id"] in pessoas and s["person_b_id"] in pessoas]
+
+
 @tracks_bp.route("/tracks/duplicatas")
 def tracks_duplicatas():
     """Grupos de duplicatas (principal + cadastros vinculados a ele). Filtro opcional ?q= por ID
@@ -2490,6 +2744,7 @@ def tracks_duplicatas():
             """
         )
         rows = cursor.fetchall()
+        sugestoes = _sugestoes_pendentes(cursor)
         cursor.close()
         conn.rollback()
     finally:
@@ -2537,11 +2792,20 @@ def tracks_duplicatas():
     # Grupos com coleta mais recente primeiro
     grupos.sort(key=lambda g: g["_ultima"] or datetime.min, reverse=True)
 
+    if q:
+        def _casa(p):
+            if q.isdigit():
+                return p["id_unico"] == int(q)
+            return q.lower() in (p["nome"] or "").lower() or q.lower() in (p["apelido"] or "").lower()
+        sugestoes = [s for s in sugestoes if _casa(s["a"]) or _casa(s["b"])]
+
     totais = {
         "grupos":     len(grupos),
         "duplicatas": sum(len(g["duplicatas"]) for g in grupos),
+        "sugestoes":  len(sugestoes),
     }
-    return render_template("tracks_duplicatas.html", grupos=grupos, totais=totais, q=q)
+    return render_template("tracks_duplicatas.html", grupos=grupos, totais=totais, q=q,
+                           sugestoes=sugestoes, sug_estado=dict(_sug_estado), dup_sugestao_score=DUP_SUGESTAO_SCORE)
 
 
 def _prefixar_urls_heatmap(resultado):

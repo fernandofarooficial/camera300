@@ -32,8 +32,17 @@ HEIMDALL_END_DATE   = os.environ.get("HEIMDALL_END_DATE",   "2026-12-31")
 # Flag atribuída a novas pessoas criadas automaticamente pelo sistema.
 FLAG_NOVO_ANONIMO = os.environ.get("FLAG_NOVO_ANONIMO", "C")
 
-# Score mínimo de detecção facial para aceitar um registro.
-SCORE_MINIMO = float(os.environ.get("SCORE_MINIMO", "0.72"))
+# Score mínimo de DETECÇÃO facial (face_det_score, qualidade do rosto) para aceitar um registro/match.
+# Valor único usado em todo o projeto (pipeline, admin_people, /tracks/resumo); mudar só aqui ou via env.
+SCORE_MINIMO = float(os.environ.get("SCORE_MINIMO", "0.70"))
+
+# Similaridade mínima de RECONHECIMENTO (face_recgn_score) pedida ao Heimdall em cada consulta
+# (campo "confidence" do recognize-by-track). Métrica diferente de SCORE_MINIMO.
+HEIMDALL_CONFIDENCE = float(os.environ.get("HEIMDALL_CONFIDENCE", "0.70"))
+
+# Sugestões automáticas de duplicatas (Tela Duplicatas): similaridade mínima entre a foto base de
+# uma pessoa e uma coleta de outra pessoa para sugerir o par.
+DUP_SUGESTAO_SCORE = float(os.environ.get("DUP_SUGESTAO_SCORE", "0.75"))
 
 TELEGRAM_TOKEN   = os.environ.get("TELEGRAM_TOKEN",   "8608684261:AAEuQYGMbSA9ytbGFCvV-jl87cPhRHw1le4")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "-1003759902077")

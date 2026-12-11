@@ -157,6 +157,12 @@
     }
     .btn-nova-sel:hover { background: #f59e0b33; }
     .btn-nova-sel:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-mover-sel {
+      background: #3b82f622; border: 1px solid #3b82f666; color: #60a5fa; border-radius: 6px;
+      padding: 0.45rem 0.9rem; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+    }
+    .btn-mover-sel:hover { background: #3b82f633; }
+    .btn-mover-sel:disabled { opacity: 0.4; cursor: not-allowed; }
     .hist-sel { display: flex; align-items: center; gap: 0.25rem; font-size: 0.62rem; color: #94a3b8; cursor: pointer; user-select: none; }
     .hist-sel input { cursor: pointer; accent-color: #ef4444; }
     .hist-grid .occurrence.hist-marcado img,
@@ -1223,6 +1229,8 @@
               onclick="histExcluirSelecionados()">&#128465; Excluir marcados</button>
       <button type="button" class="btn-nova-sel" id="hist-btn-nova-sel" disabled
               onclick="histNovaPessoaSelecionados()">&#10133; Nova pessoa com marcados</button>
+      <button type="button" class="btn-mover-sel" id="hist-btn-mover-sel" disabled
+              onclick="abrirModalMoverVarios()">&#8599; Mover marcados</button>
     </div>
     <div class="hist-grid" id="hist-grid"></div>
     <div class="hist-pag" id="hist-pag"></div>
@@ -1238,9 +1246,10 @@
 <!-- Modal de mover ocorrência -->
 <div id="modal-mover-overlay" class="modal-overlay">
   <div class="modal-box">
-    <h2>Mover Ocorrência</h2>
+    <h2 id="mover-titulo">Mover Ocorrência</h2>
 
-    <div class="oc-info-box">
+    <div class="oc-info-box" id="mover-info-varios" style="display:none"></div>
+    <div class="oc-info-box" id="mover-info-uma">
       <div>Data: <span id="mover-info-date">—</span></div>
       <div>Câmera: <span id="mover-info-cam">—</span></div>
       <div>Score: <span id="mover-info-score">—</span></div>
@@ -1439,12 +1448,41 @@
   let _moverIdUnicoVerificado = null;
 
   let _moverDoHistorico = false;
+  let _moverIds = null;  // modo "vários" (Histórico): ids marcados; null = uma ocorrência só
+
+  function _abrirModalMoverComum() {
+    _moverIdUnicoVerificado = null;
+    document.getElementById('mover-id-unico').value = '';
+    document.getElementById('mover-pessoa-info').classList.remove('visible');
+    document.getElementById('mover-error').style.display = 'none';
+    document.getElementById('btn-mover-confirmar').disabled = true;
+    document.getElementById('modal-mover-overlay').classList.add('open');
+    document.getElementById('mover-id-unico').focus();
+  }
+
+  function abrirModalMoverVarios() {
+    const ids = [..._histSel].map(Number);
+    if (!ids.length) return;
+    _moverIds = ids;
+    _moverRegId = null;
+    _moverDoHistorico = true;
+    document.getElementById('mover-titulo').textContent = `Mover ${ids.length} Ocorrência(s)`;
+    document.getElementById('mover-info-uma').style.display = 'none';
+    const infoVarios = document.getElementById('mover-info-varios');
+    infoVarios.textContent = `${ids.length} ocorrência(s) marcada(s) no histórico serão movidas para a pessoa informada.`;
+    infoVarios.style.display = '';
+    _abrirModalMoverComum();
+  }
 
   function abrirModalMover(btn) {
     const oc = btn.closest('.occurrence');
+    _moverIds = null;
     _moverRegId = oc.dataset.regId;
     _moverDoHistorico = !!oc.closest('#hist-grid');
     _moverIdUnicoVerificado = null;
+    document.getElementById('mover-titulo').textContent = 'Mover Ocorrência';
+    document.getElementById('mover-info-uma').style.display = '';
+    document.getElementById('mover-info-varios').style.display = 'none';
 
     document.getElementById('mover-info-date').textContent  = oc.dataset.regDate  || '—';
     document.getElementById('mover-info-cam').textContent   = oc.dataset.regCam   ? `Câm. ${oc.dataset.regCam}` : '—';
@@ -1516,19 +1554,35 @@
   }
 
   async function confirmarMover() {
-    if (!_moverRegId || !_moverIdUnicoVerificado) return;
+    if ((!_moverRegId && !_moverIds) || !_moverIdUnicoVerificado) return;
     const btn   = document.getElementById('btn-mover-confirmar');
     const errEl = document.getElementById('mover-error');
     btn.disabled = true;
     errEl.style.display = 'none';
     try {
-      const resp = await fetch(`/camera300/tracks/api/registro/${_moverRegId}/mover`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id_unico: _moverIdUnicoVerificado }),
-      });
+      const resp = _moverIds
+        ? await fetch('/camera300/tracks/api/registros/mover', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: _moverIds, id_unico: _moverIdUnicoVerificado }),
+          })
+        : await fetch(`/camera300/tracks/api/registro/${_moverRegId}/mover`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id_unico: _moverIdUnicoVerificado }),
+          });
       const data = await resp.json();
-      if (data.success) {
+      if (data.success && _moverIds) {
+        fecharModalMover();
+        _histAlterado = true;
+        _histSel.clear();
+        histAtualizarSelecao();
+        if ((data.pessoas_excluidas || []).includes(Number(_histPessoaId))) {
+          fecharHistorico();
+        } else {
+          carregarHistorico(_histPagina);
+        }
+      } else if (data.success) {
         fecharModalMover();
         if (_moverDoHistorico) {
           _histAlterado = true;
@@ -1787,7 +1841,7 @@
   let _histPessoaId = null;
   let _histPagina = 1;
   let _histAlterado = false;   // recarrega a Lista ao fechar se algo mudou
-  const _histSel = new Set();  // ids marcados p/ excluir ou criar nova pessoa (mantidos ao trocar de página)
+  const _histSel = new Set();  // ids marcados p/ excluir, mover ou criar nova pessoa (mantidos ao trocar de página)
 
   function _esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c =>
@@ -1903,6 +1957,9 @@
     const btnNova = document.getElementById('hist-btn-nova-sel');
     btnNova.disabled = !n;
     btnNova.innerHTML = n ? `&#10133; Nova pessoa com ${n} marcado(s)` : '&#10133; Nova pessoa com marcados';
+    const btnMover = document.getElementById('hist-btn-mover-sel');
+    btnMover.disabled = !n;
+    btnMover.innerHTML = n ? `&#8599; Mover ${n} marcado(s)` : '&#8599; Mover marcados';
   }
 
   async function histNovaPessoaSelecionados() {
