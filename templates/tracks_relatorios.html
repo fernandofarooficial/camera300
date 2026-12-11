@@ -202,6 +202,24 @@
     td a:hover { text-decoration: underline; }
     .vazio { font-size: 0.8rem; color: var(--muted); padding: 0.5rem 0; }
 
+    /* ---- Gráficos semanais (3 painéis com o mesmo eixo de semanas) ---- */
+    .sem-painel + .sem-painel { margin-top: 0.7rem; }
+    .sem-rot { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--ink-2); margin-bottom: 0.25rem; }
+    .sem-rot .sem-max { color: var(--muted); font-size: 0.65rem; }
+    .sem-plot { height: 80px; gap: 6px; }
+    .sem-plot .col { cursor: default; }
+    .sem-plot .bar { max-width: 44px; }
+    .sem-plot .bar.parcial {
+      background-image: repeating-linear-gradient(45deg, transparent 0 3px, #1a1d2799 3px 6px) !important;
+    }
+    .sem-x { gap: 6px; }
+    .sem-chart.sem-hover .bar { opacity: 0.4; }
+    .sem-chart.sem-hover .col.ativo .bar { opacity: 1; }
+    .sem-tab { margin-top: 0.9rem; }
+    .sem-tab th, .sem-tab td { padding: 0.35rem 0.4rem; }
+    .sem-tab th.n { font-size: 0.62rem; }
+    .sem-nota { font-size: 0.7rem; color: var(--muted); margin-top: 0.5rem; }
+
     .duas { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
     @media (max-width: 860px) { .duas { grid-template-columns: 1fr; } }
     @media (max-width: 600px) {
@@ -358,6 +376,68 @@
       </table>
     </div>
   </section>
+
+  <!-- ===================== Últimas 8 semanas ===================== -->
+  {% macro painel_semanal(campo, titulo, cor, sufixo='') %}
+    {% set maximo = max_sem[campo] %}
+    <div class="sem-painel">
+      <div class="sem-rot"><span>{{ titulo }}</span><span class="sem-max">máx. {{ maximo }}{{ sufixo }}</span></div>
+      <div class="chart-plot sem-plot">
+        {% for s in semanas %}
+          <div class="col" data-i="{{ loop.index0 }}">
+            <div class="bar{% if s.parcial %} parcial{% endif %}"
+                 style="background-color: {{ cor }}; height: {{ ((100 * s[campo] / maximo) if maximo else 0) | round(1) }}%{% if not s[campo] %}; opacity: 0{% endif %}"></div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endmacro %}
+
+  {% macro grafico_semanal(id, tipo, pct, evento, base, rot_pct, rot_evento, rot_base, cor) %}
+    <div class="chart sem-chart" id="{{ id }}" data-tipo="{{ tipo }}">
+      {{ painel_semanal(pct, rot_pct, cor, '%') }}
+      {{ painel_semanal(evento, rot_evento, cor) }}
+      {{ painel_semanal(base, rot_base, '#64748b') }}
+      <div class="chart-x sem-x">
+        {% for s in semanas %}<span>{{ s.rotulo }}{% if s.parcial %}*{% endif %}</span>{% endfor %}
+      </div>
+      <div class="tooltip"></div>
+    </div>
+    <div class="tabela-wrap sem-tab">
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            {% for s in semanas %}<th class="n" title="{{ s.periodo }}">{{ s.rotulo }}{% if s.parcial %}*{% endif %}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>{{ rot_pct }}</td>{% for s in semanas %}<td class="n">{{ s[pct] }}%</td>{% endfor %}</tr>
+          <tr><td>{{ rot_evento }}</td>{% for s in semanas %}<td class="n">{{ s[evento] }}</td>{% endfor %}</tr>
+          <tr><td>{{ rot_base }}</td>{% for s in semanas %}<td class="n">{{ s[base] }}</td>{% endfor %}</tr>
+        </tbody>
+      </table>
+    </div>
+  {% endmacro %}
+
+  <div class="duas">
+    <section>
+      <h2><span class="dot dot-intr"></span>Intrusos — últimas {{ semanas | length }} semanas</h2>
+      <div class="sub">Por semana (segunda a domingo, número da semana/ano), pelo dia da coleta. Percentual = intrusos ÷ coletas da semana.</div>
+      {{ grafico_semanal('chart-sem-intr', 'intr', 'pct_intruso', 'intruso', 'coletas',
+                         '% das coletas', 'Intrusos', 'Coletas', 'var(--intr)') }}
+    </section>
+    <section>
+      <h2><span class="dot dot-dup"></span>Duplicatas — últimas {{ semanas | length }} semanas</h2>
+      <div class="sub">Por semana (segunda a domingo, número da semana/ano), pelo dia de criação do cadastro duplicado. Percentual = duplicatas ÷ novos cadastros da semana.</div>
+      {{ grafico_semanal('chart-sem-dup', 'dup', 'pct_duplicatas', 'duplicatas', 'cadastros',
+                         '% dos novos cadastros', 'Duplicatas', 'Novos cadastros', 'var(--dup)') }}
+    </section>
+  </div>
+  <div class="sem-nota" style="margin-top: -0.6rem;">
+    Os gráficos semanais sempre mostram as últimas {{ semanas | length }} semanas até hoje, independentemente do período escolhido acima (respeitam loja e câmera).
+    {% if semanas and semanas[-1].parcial %}* Semana atual, ainda incompleta (barras hachuradas).{% endif %}
+  </div>
 
   <!-- ===================== Tratamento ===================== -->
   <section>
@@ -532,6 +612,39 @@
         tip.style.top = '-0.5rem';
       });
       col.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+    });
+  })();
+
+  // Gráficos semanais: passar o mouse numa semana destaca a coluna nos três painéis e mostra os números
+  (function () {
+    const semanas = {{ semanas | tojson }};
+    const textos = {
+      intr: s => `${s.pct_intruso}% das coletas<br><span class="dot dot-intr"></span>${s.intruso} intruso(s)<br>` +
+                 `<span class="t-muted">${s.coletas} coleta(s)</span>`,
+      dup:  s => `${s.pct_duplicatas}% dos novos cadastros<br><span class="dot dot-dup"></span>${s.duplicatas} duplicata(s)<br>` +
+                 `<span class="t-muted">${s.cadastros} novo(s) cadastro(s)</span>`,
+    };
+    document.querySelectorAll('.sem-chart').forEach(chart => {
+      const tip = chart.querySelector('.tooltip');
+      const texto = textos[chart.dataset.tipo];
+      chart.querySelectorAll('.col').forEach(col => {
+        col.addEventListener('mouseenter', () => {
+          const i = col.dataset.i, s = semanas[i];
+          chart.classList.add('sem-hover');
+          chart.querySelectorAll('.col').forEach(c => c.classList.toggle('ativo', c.dataset.i === i));
+          tip.innerHTML = `<b>${s.rotulo}</b> <span class="t-muted">${s.periodo}${s.parcial ? ' (parcial)' : ''}</span><br>` + texto(s);
+          tip.style.display = 'block';
+          const cr = chart.getBoundingClientRect(), r = col.getBoundingClientRect();
+          let left = r.left - cr.left + r.width / 2 - tip.offsetWidth / 2;
+          left = Math.max(0, Math.min(left, cr.width - tip.offsetWidth));
+          tip.style.left = left + 'px';
+          tip.style.top = (r.top - cr.top - tip.offsetHeight - 6) + 'px';
+        });
+        col.addEventListener('mouseleave', () => {
+          tip.style.display = 'none';
+          chart.classList.remove('sem-hover');
+        });
+      });
     });
   })();
 </script>

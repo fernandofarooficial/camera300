@@ -2075,6 +2075,10 @@ def _pct(parte, total):
     return round(100.0 * parte / total, 1) if total else 0.0
 
 
+# Quantidade de semanas (ISO, segunda a domingo) dos gráficos semanais do Relatório
+SEMANAS_RELATORIO = 8
+
+
 @tracks_bp.route("/tracks/relatorios")
 def tracks_relatorios():
     """Relatório estatístico de coletas, duplicatas e anomalias num período (default: últimos 7 dias).
@@ -2111,23 +2115,33 @@ def tracks_relatorios():
     filtro_q = f"AND (%s = 0 OR {loja_q} = %s) AND (%s = 0 OR COALESCE(q.camera_id, 0) = %s)"
     fparams = (loja_sel, loja_sel, cam_sel, cam_sel)
 
-    conn = get_faciais_conn()
-    try:
-        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    # Gráficos semanais: as últimas 8 semanas ISO (segunda a domingo) até a semana de hoje, independentes
+    # do período escolhido (mas respeitam loja/câmera). A semana atual entra parcial.
+    sem_ini = hoje - timedelta(days=hoje.weekday() + 7 * (SEMANAS_RELATORIO - 1))
+    periodo_sem = (sem_ini, hoje)
 
-        # Volume total (base de comparação), por dia/loja/câmera
-        cursor.execute(
+    def _coletas_brutas(cur, dias_ini_fim):
+        cur.execute(
             """
             SELECT stat_date AS dia, store_id, camera_id, records AS coletas
             FROM daily_collection_stats WHERE stat_date BETWEEN %s AND %s
             """,
-            periodo_dias,
+            dias_ini_fim,
         )
-        linhas_total = cursor.fetchall()
+        return cur.fetchall()
+
+    def _loja_coleta(l):
+        """Loja de uma linha de daily_collection_stats (a gravada, senão a da câmera), ou None se fora do filtro."""
+        loja = l["store_id"] or CAMERA_STORE_MAP.get(l["camera_id"]) or 0
+        if (loja_sel and loja != loja_sel) or (cam_sel and l["camera_id"] != cam_sel):
+            return None
+        return loja
+
+    def _cadastros_por_dia(cur, dias_ini_fim):
         if loja_sel or cam_sel:
             # daily_people_stats não tem loja/câmera: as da 1a coleta da pessoa (collection_person_log);
             # dia = criação do cadastro (ou a 1a coleta, se o cadastro já foi excluído)
-            cursor.execute(
+            cur.execute(
                 """
                 SELECT dia, COUNT(*) AS people_created FROM (
                     SELECT DISTINCT ON (l.person_id) l.person_id, l.store_id, l.camera_id,
@@ -2139,14 +2153,39 @@ def tracks_relatorios():
                 WHERE (%s = 0 OR store_id = %s) AND (%s = 0 OR camera_id = %s) AND dia BETWEEN %s AND %s
                 GROUP BY dia
                 """,
-                (*fparams, *periodo_dias),
+                (*fparams, *dias_ini_fim),
             )
         else:
-            cursor.execute(
+            cur.execute(
                 "SELECT stat_date AS dia, people_created FROM daily_people_stats WHERE stat_date BETWEEN %s AND %s",
-                periodo_dias,
+                dias_ini_fim,
             )
-        cadastros_dia = {r["dia"]: r["people_created"] for r in cursor.fetchall()}
+        return {r["dia"]: r["people_created"] for r in cur.fetchall()}
+
+    conn = get_faciais_conn()
+    try:
+        cursor = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+        # Volume total (base de comparação), por dia/loja/câmera
+        linhas_total = _coletas_brutas(cursor, periodo_dias)
+        cadastros_dia = _cadastros_por_dia(cursor, periodo_dias)
+
+        # Últimas 8 semanas: coletas, novos cadastros, intrusos (dia da coleta) e duplicatas (dia de
+        # criação do cadastro duplicado) — mesmas fontes e critérios do resto do relatório
+        linhas_total_sem = _coletas_brutas(cursor, periodo_sem)
+        cadastros_dia_sem = _cadastros_por_dia(cursor, periodo_sem)
+        cursor.execute(
+            f"""
+            SELECT q.occurred_on AS dia,
+                   COUNT(*) FILTER (WHERE q.event_type = 'intruso') AS intruso,
+                   COUNT(*) FILTER (WHERE q.event_type = 'duplicata') AS duplicatas
+            FROM quality_events q
+            WHERE q.event_type IN ('intruso', 'duplicata') AND q.occurred_on BETWEEN %s AND %s {filtro_q}
+            GROUP BY 1
+            """,
+            (*periodo_sem, *fparams),
+        )
+        eventos_dia_sem = {r["dia"]: r for r in cursor.fetchall()}
 
         # Anomalias (histórico permanente), pelo dia da coleta
         cursor.execute(
@@ -2296,10 +2335,38 @@ def tracks_relatorios():
 
     cams_com_coleta = {l["camera_id"] for l in linhas_total if l["coletas"]}
     for l in linhas_total:
-        loja = l["store_id"] or CAMERA_STORE_MAP.get(l["camera_id"]) or 0
-        if (loja_sel and loja != loja_sel) or (cam_sel and l["camera_id"] != cam_sel):
+        loja = _loja_coleta(l)
+        if loja is None:
             continue
         _somar((l["dia"], loja, l["camera_id"]), {"coletas": l["coletas"]})
+
+    # Últimas 8 semanas, agregadas por semana ISO (segunda a domingo)
+    semanas = []
+    for i in range(SEMANAS_RELATORIO):
+        ini = sem_ini + timedelta(weeks=i)
+        ano, num, _ = ini.isocalendar()
+        semanas.append({"ini": ini, "rotulo": f"S{num:02d}/{ano}",
+                        "periodo": f"{ini.strftime('%d/%m')} a {(ini + timedelta(days=6)).strftime('%d/%m')}",
+                        "parcial": ini + timedelta(days=6) > hoje,
+                        "coletas": 0, "intruso": 0, "cadastros": 0, "duplicatas": 0})
+
+    def _semana(dia):
+        return semanas[(dia - sem_ini).days // 7]
+
+    for l in linhas_total_sem:
+        if _loja_coleta(l) is not None:
+            _semana(l["dia"])["coletas"] += l["coletas"]
+    for dia, n in cadastros_dia_sem.items():
+        _semana(dia)["cadastros"] += n
+    for dia, r in eventos_dia_sem.items():
+        _semana(dia)["intruso"] += r["intruso"]
+        _semana(dia)["duplicatas"] += r["duplicatas"]
+    for s in semanas:
+        s["pct_intruso"] = _pct(s["intruso"], s["coletas"])
+        s["pct_duplicatas"] = _pct(s["duplicatas"], s["cadastros"])
+        del s["ini"]
+    max_sem = {k: max([s[k] for s in semanas] + [0]) for k in
+               ("coletas", "intruso", "pct_intruso", "cadastros", "duplicatas", "pct_duplicatas")}
     for l in linhas_anom:
         loja = l["store_id"] or CAMERA_STORE_MAP.get(l["camera_id"]) or 0
         _somar((l["dia"], loja, l["camera_id"]), {"intruso": l["intruso"], "indesejada": l["indesejada"]})
@@ -2393,6 +2460,7 @@ def tracks_relatorios():
         resumo=resumo, dias=dias, max_dia=max([x["coletas"] for x in dias] + [1]),
         lojas=lojas, cameras=cameras, flags=flags, grupos=grupos_periodo,
         tratamento=tratamento, colunas_trat=[rotulos_trat[t] for t in colunas_trat],
+        semanas=semanas, max_sem=max_sem,
     )
 
 

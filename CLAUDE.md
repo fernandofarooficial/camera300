@@ -778,7 +778,20 @@ estatística permanente (ver seção seguinte), não mais de `detection_records`
   período. No recorte por tipo de pessoa as anomalias usam o tipo **da época da marcação**
   (`quality_events.person_type_id`), por isso essa tabela não mostra %.
 
-Seções: KPIs, coletas por dia (gráfico + tabela com novos cadastros e duplicatas por dia),
+**Gráficos semanais (desde 2026-12-11):** dois gráficos, Intrusos e Duplicatas, com as últimas
+`SEMANAS_RELATORIO` (8) semanas ISO (segunda a domingo, rótulo `Snn/aaaa`) até a semana de hoje,
+**independentes do período escolhido** (respeitam loja/câmera; a semana atual entra parcial,
+hachurada e com `*`). Cada gráfico tem três painéis com o mesmo eixo de semanas, cada um com sua
+própria escala (em vez de um gráfico com dois eixos verticais): Intrusos = % das coletas, nº de
+intrusos e nº de coletas; Duplicatas = % dos **novos cadastros** (mesma base do KPI Duplicatas), nº de
+duplicatas e nº de novos cadastros. Mesmas fontes e critérios do resto do relatório
+(`daily_collection_stats`, `daily_people_stats`/`collection_person_log`, `quality_events` pelo
+`occurred_on`). Tabela com os números de cada semana logo abaixo; hover destaca a semana nos três
+painéis. Dias anteriores a 2026-10-25 podem ter coletas contadas a menos (ver "Estatística
+permanente", `daily_collection_stats`), o que infla um pouco o % de intrusos dessas semanas.
+
+Seções: KPIs, coletas por dia (gráfico + tabela com novos cadastros e duplicatas por dia), gráficos
+semanais de Intrusos e Duplicatas,
 **Tratamento** (por tipo: casos, pendentes, cada tratamento que apareceu no período e % tratado),
 por loja / tipo de pessoa / câmera (taxa = anomalias ÷ total de coletas do recorte) e duplicatas
 atuais. Loja: `store_id` da coleta, senão a loja da câmera (`CAMERA_STORE_MAP`); 0 = sem loja.
